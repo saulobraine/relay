@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Multi-account quota broker and terminal failover watchdog for Maestri & Antigravity",
   "main": "./out/main/index.js",
-  "author": "Baggute",
+  "author": "Saulo Braine",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
@@ -68,7 +68,8 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "${productName}-Setup-${version}.${ext}"
+      "artifactName": "${productName}-Setup-${version}.${ext}",
+      "include": "build/installer.nsh"
     },
     "portable": {
       "artifactName": "${productName}-${version}-portable.${ext}"
