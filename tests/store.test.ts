@@ -41,3 +41,19 @@ it('limita o histórico persistido a 150 eventos e permite limpá-lo', async () 
   await saveEvents([])
   expect(JSON.parse(await readFile(join(dir, 'relay-events.json'), 'utf8'))).toEqual([])
 })
+
+it('persiste sem lançar quando a configuração tem campos inválidos', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const config = await loadConfig()
+  await expect(
+    saveConfig({ ...config, autoFailover: false, quotaTimeoutSeconds: 9999, min5hPercent: 'x' as unknown as number })
+  ).resolves.toBeUndefined()
+  expect(warn).toHaveBeenCalled()
+  expect(warn.mock.calls[0]?.[0]).toContain('Configuração com campos inválidos ao persistir')
+  expect(await loadConfig()).toMatchObject({
+    autoFailover: false,
+    quotaTimeoutSeconds: 20,
+    min5hPercent: 12
+  })
+  warn.mockRestore()
+})
