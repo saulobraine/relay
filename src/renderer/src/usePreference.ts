@@ -1,10 +1,6 @@
 import { useEffect, useState } from 'react'
 
-export function usePreference<T>(
-  name: string,
-  fallback: T,
-  validate: (value: unknown) => value is T
-) {
+export function usePreference<T>(name: string, fallback: T, validate: (value: unknown) => value is T) {
   const key = 'relay.ui.v1.' + name
   const [value, setValue] = useState<T>(() => {
     try {
@@ -31,7 +27,9 @@ export function usePreference<T>(
 }
 
 export function useChoice<T extends string>(name: string, fallback: T, choices: readonly T[]) {
-  return usePreference<T>(name, fallback, (value): value is T =>
-    typeof value === 'string' && choices.some((choice) => choice === value)
+  return usePreference<T>(
+    name,
+    fallback,
+    (value): value is T => typeof value === 'string' && choices.some((choice) => choice === value)
   )
 }

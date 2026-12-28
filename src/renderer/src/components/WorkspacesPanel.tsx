@@ -79,15 +79,32 @@ export function WorkspacesPanel({
 }: Props) {
   const [selectedTarget, setSelectedTarget] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
-  const [healthFilter, setHealthFilter] = useChoice<HealthFilter>('terminals.health', 'all', ['all', 'active', 'idle', 'alerts', 'stopped'])
+  const [healthFilter, setHealthFilter] = useChoice<HealthFilter>('terminals.health', 'all', [
+    'all',
+    'active',
+    'idle',
+    'alerts',
+    'stopped'
+  ])
   const [savedWorkspace, setWorkspaceFilter] = usePreference<string>(
-    'terminals.workspace', 'all', (value): value is string => typeof value === 'string'
+    'terminals.workspace',
+    'all',
+    (value): value is string => typeof value === 'string'
   )
   const [page, setPage] = useState(1)
-  const [sort, setSort] = useChoice<TerminalSort>('terminals.sort', 'default', ['default', 'name', 'account', 'latency', 'status'])
+  const [sort, setSort] = useChoice<TerminalSort>('terminals.sort', 'default', [
+    'default',
+    'name',
+    'account',
+    'latency',
+    'status'
+  ])
   const [bufferId, setBufferId] = useState<string | null>(null)
   const bufferDialog = useRef<HTMLDialogElement>(null)
-  const [sortDirection, setSortDirection] = useChoice<SortDirection>('terminals.direction', 'ascending', ['ascending', 'descending'])
+  const [sortDirection, setSortDirection] = useChoice<SortDirection>('terminals.direction', 'ascending', [
+    'ascending',
+    'descending'
+  ])
   const bufferTerminal = terminals.find((t) => t.id === bufferId)
 
   const workspaces = useMemo(() => {
@@ -121,10 +138,7 @@ export function WorkspacesPanel({
     }
   }, [terminals])
 
-  const readyAccounts = useMemo(
-    () => accounts.filter((a) => a.state === 'READY'),
-    [accounts]
-  )
+  const readyAccounts = useMemo(() => accounts.filter((a) => a.state === 'READY'), [accounts])
 
   const filteredTerminals = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -160,23 +174,24 @@ export function WorkspacesPanel({
   const pageStart = (safePage - 1) * PAGE_SIZE
   const visibleTerminals = filteredTerminals.slice(pageStart, pageStart + PAGE_SIZE)
 
-  const operationalPct =
-    counts.total > 0 ? ((counts.online / counts.total) * 100).toFixed(1) : '0.0'
+  const operationalPct = counts.total > 0 ? ((counts.online / counts.total) * 100).toFixed(1) : '0.0'
 
   if (terminals.length === 0) {
     return (
       <div className="card">
         <div className="card-title">Nenhum terminal encontrado</div>
-        <div className="muted">
-          {scanWarning ?? 'Abra um workspace com terminais no Maestri e escaneie novamente.'}
-        </div>
+        <div className="muted">{scanWarning ?? 'Abra um workspace com terminais no Maestri e escaneie novamente.'}</div>
       </div>
     )
   }
 
   return (
     <div className="terminals-view">
-      {scanWarning && <div className="card muted" role="status">{scanWarning}</div>}
+      {scanWarning && (
+        <div className="card muted" role="status">
+          {scanWarning}
+        </div>
+      )}
       {/* 1. TELEMETRY KPI STRIP */}
       <div className="terminals-kpi-grid">
         <div className="kpi-card">
@@ -315,141 +330,158 @@ export function WorkspacesPanel({
 
       {/* 3. HIGH-DENSITY TERMINALS TABLE */}
       <div className="accounts-table-card">
-        <div className="terminals-table-scroll" role="region" aria-label="Tabela de terminais com rolagem horizontal" tabIndex={0}>
-        <table className="accounts-table terminals-table">
-          <thead>
-            <tr>
-              {(Object.keys(terminalColumns) as TerminalColumn[]).map((column) => (
-                <SortableHeader key={column} label={terminalColumns[column].label}
-                  direction={sort === column ? sortDirection : undefined}
-                  onClick={() => {
-                    setSortDirection(sort === column && sortDirection === 'ascending' ? 'descending' : 'ascending')
-                    setSort(column)
-                    setPage(1)
-                  }}
-                />
-              ))}
-              <th style={{ textAlign: 'right' }}>Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            {visibleTerminals.length === 0 ? (
+        <div
+          className="terminals-table-scroll"
+          role="region"
+          aria-label="Tabela de terminais com rolagem horizontal"
+          tabIndex={0}
+        >
+          <table className="accounts-table terminals-table">
+            <thead>
               <tr>
-                <td colSpan={5} style={{ textAlign: 'center', padding: '28px 16px' }}>
-                  <span className="muted">Nenhum terminal corresponde aos filtros aplicados.</span>
-                </td>
+                {(Object.keys(terminalColumns) as TerminalColumn[]).map((column) => (
+                  <SortableHeader
+                    key={column}
+                    label={terminalColumns[column].label}
+                    direction={sort === column ? sortDirection : undefined}
+                    onClick={() => {
+                      setSortDirection(sort === column && sortDirection === 'ascending' ? 'descending' : 'ascending')
+                      setSort(column)
+                      setPage(1)
+                    }}
+                  />
+                ))}
+                <th style={{ textAlign: 'right' }}>Ações</th>
               </tr>
-            ) : (
-              visibleTerminals.map((t) => {
-                const badge = healthBadge(t.health)
-                const chosen = selectedTarget[t.id] ?? ''
-                const canSwap = t.canSwapAccount
+            </thead>
+            <tbody>
+              {visibleTerminals.length === 0 ? (
+                <tr>
+                  <td colSpan={5} style={{ textAlign: 'center', padding: '28px 16px' }}>
+                    <span className="muted">Nenhum terminal corresponde aos filtros aplicados.</span>
+                  </td>
+                </tr>
+              ) : (
+                visibleTerminals.map((t) => {
+                  const badge = healthBadge(t.health)
+                  const chosen = selectedTarget[t.id] ?? ''
+                  const canSwap = t.canSwapAccount
 
-                return (
-                  <tr key={t.id}>
-                    <td>
-                      <div className="table-account-cell">
-                        <div className="terminal-name-line">
-                          <TerminalIcon size={12} className="terminal-row-icon" />
-                          <span className="table-acc-name">{t.name}</span>
+                  return (
+                    <tr key={t.id}>
+                      <td>
+                        <div className="table-account-cell">
+                          <div className="terminal-name-line">
+                            <TerminalIcon size={12} className="terminal-row-icon" />
+                            <span className="table-acc-name">{t.name}</span>
+                          </div>
+                          <div className="terminal-tags">
+                            <span className="workspace-tag">{t.workspaceName}</span>
+                            {t.floorName && <span className="workspace-tag">{t.floorName}</span>}
+                            {t.isManager && <span className="workspace-tag">Maestro</span>}
+                            <span className="workspace-tag agent-tag">
+                              {t.agentType === 'antigravity_cli'
+                                ? 'Antigravity CLI'
+                                : t.agentType === 'codex'
+                                  ? 'Codex'
+                                  : t.agentType}
+                            </span>
+                          </div>
+                          {t.currentModel && (
+                            <span className="terminal-current-model">
+                              Modelo: <strong>{t.currentModel.name}</strong>
+                              {t.currentModel.effort && ` · ${t.currentModel.effort}`}
+                            </span>
+                          )}
+                          <span className="table-acc-id">ID: {t.id}</span>
                         </div>
-                        <div className="terminal-tags">
-                          <span className="workspace-tag">{t.workspaceName}</span>
-                          {t.floorName && <span className="workspace-tag">{t.floorName}</span>}
-                          {t.isManager && <span className="workspace-tag">Maestro</span>}
-                          <span className="workspace-tag agent-tag">
-                            {t.agentType === 'antigravity_cli' ? 'Antigravity CLI' : t.agentType === 'codex' ? 'Codex' : t.agentType}
+                      </td>
+
+                      <td>
+                        <div className="table-account-cell">
+                          <span className="terminal-bound-account">{t.accountName}</span>
+                          {t.accountId && (
+                            <span className="table-acc-id" title={t.accountId}>
+                              {t.accountId.slice(0, 12)}…
+                            </span>
+                          )}
+                        </div>
+                      </td>
+
+                      <td>
+                        <div className="table-account-cell">
+                          <span className="mono-time">{formatCheckedAt(t.lastCheckedAt)}</span>
+                          <span className="table-acc-id terminal-inspection-latency">
+                            {t.inspectionLatencyMs === null ? '—' : `${t.inspectionLatencyMs} ms`}
                           </span>
                         </div>
-                        {t.currentModel && (
-                          <span className="terminal-current-model">
-                            Modelo: <strong>{t.currentModel.name}</strong>
-                            {t.currentModel.effort && ` · ${t.currentModel.effort}`}
-                          </span>
-                        )}
-                        <span className="table-acc-id">ID: {t.id}</span>
-                      </div>
-                    </td>
+                      </td>
 
-                    <td>
-                      <div className="table-account-cell">
-                        <span className="terminal-bound-account">{t.accountName}</span>
-                        {t.accountId && <span className="table-acc-id" title={t.accountId}>{t.accountId.slice(0, 12)}…</span>}
-                      </div>
-                    </td>
+                      <td>
+                        <span className={`status-pill ${badge.cls}`}>
+                          {t.health === 'ACTIVE' && <span className="pill-dot dot-emerald terminal-active-dot" />}
+                          {badge.label}
+                        </span>
+                      </td>
 
-                    <td>
-                      <div className="table-account-cell">
-                        <span className="mono-time">{formatCheckedAt(t.lastCheckedAt)}</span>
-                        <span className="table-acc-id terminal-inspection-latency">{t.inspectionLatencyMs === null ? '—' : `${t.inspectionLatencyMs} ms`}</span>
-                      </div>
-                    </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <div className="terminal-actions">
+                          {canSwap && (
+                            <div className="terminal-swap-controls">
+                              <select
+                                aria-label={`Conta de destino para ${t.name}`}
+                                className="select-input compact-select"
+                                value={chosen}
+                                disabled={t.isSwapping}
+                                onChange={(e) => setSelectedTarget((prev) => ({ ...prev, [t.id]: e.target.value }))}
+                              >
+                                <option value="">Melhor conta (Score)</option>
+                                {readyAccounts.map((acc) => (
+                                  <option key={acc.id} value={acc.id}>
+                                    {acc.name} (5h: {acc.gemini5hRemaining ?? '?'}% | Sem:{' '}
+                                    {acc.geminiWeeklyRemaining ?? '?'}%)
+                                  </option>
+                                ))}
+                              </select>
 
-                    <td>
-                      <span className={`status-pill ${badge.cls}`}>
-                        {t.health === 'ACTIVE' && (
-                          <span className="pill-dot dot-emerald terminal-active-dot" />
-                        )}
-                        {badge.label}
-                      </span>
-                    </td>
-
-                    <td style={{ textAlign: 'right' }}>
-                      <div className="terminal-actions">
-                        {canSwap && <div className="terminal-swap-controls">
-                        <select
-                          aria-label={`Conta de destino para ${t.name}`}
-                          className="select-input compact-select"
-                          value={chosen}
-                          disabled={t.isSwapping}
-                          onChange={(e) =>
-                            setSelectedTarget((prev) => ({ ...prev, [t.id]: e.target.value }))
-                          }
-                        >
-                          <option value="">Melhor conta (Score)</option>
-                          {readyAccounts.map((acc) => (
-                            <option key={acc.id} value={acc.id}>
-                              {acc.name} (5h: {acc.gemini5hRemaining ?? '?'}% | Sem:{' '}
-                              {acc.geminiWeeklyRemaining ?? '?'}%)
-                            </option>
-                          ))}
-                        </select>
-
-                        <button
-                          type="button"
-                          className="btn-action-card btn-swap-action terminal-icon-action"
-                          aria-label={t.isSwapping ? 'Trocando conta' : 'Trocar conta'}
-                          title={t.isSwapping ? 'Trocando conta' : 'Trocar conta'}
-                          aria-busy={t.isSwapping}
-                          disabled={t.isSwapping}
-                          onClick={() => void onSwap(t.id, chosen || undefined)}
-                        >
-                          {t.isSwapping
-                            ? <LoaderCircle size={15} aria-hidden="true" />
-                            : <ArrowLeftRight size={15} aria-hidden="true" />}
-                        </button>
-                        </div>}
-                        <button
-                          type="button"
-                          className="btn-action-card terminal-icon-action"
-                          aria-label="Ver buffer"
-                          title="Ver buffer"
-                          disabled={!t.lastSnippet}
-                          onClick={() => {
-                            setBufferId(t.id)
-                            bufferDialog.current?.showModal()
-                          }}
-                        >
-                          <TerminalIcon size={15} aria-hidden="true" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                )
-              })
-            )}
-          </tbody>
-        </table>
+                              <button
+                                type="button"
+                                className="btn-action-card btn-swap-action terminal-icon-action"
+                                aria-label={t.isSwapping ? 'Trocando conta' : 'Trocar conta'}
+                                title={t.isSwapping ? 'Trocando conta' : 'Trocar conta'}
+                                aria-busy={t.isSwapping}
+                                disabled={t.isSwapping}
+                                onClick={() => void onSwap(t.id, chosen || undefined)}
+                              >
+                                {t.isSwapping ? (
+                                  <LoaderCircle size={15} aria-hidden="true" />
+                                ) : (
+                                  <ArrowLeftRight size={15} aria-hidden="true" />
+                                )}
+                              </button>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            className="btn-action-card terminal-icon-action"
+                            aria-label="Ver buffer"
+                            title="Ver buffer"
+                            disabled={!t.lastSnippet}
+                            onClick={() => {
+                              setBufferId(t.id)
+                              bufferDialog.current?.showModal()
+                            }}
+                          >
+                            <TerminalIcon size={15} aria-hidden="true" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
         </div>
 
         {/* TABLE PAGINATION FOOTER */}
@@ -463,11 +495,7 @@ export function WorkspacesPanel({
             de <strong>{filteredTerminals.length}</strong> terminais
           </span>
           <div className="pagination-controls">
-            <button
-              className="page-btn"
-              disabled={safePage <= 1}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
+            <button className="page-btn" disabled={safePage <= 1} onClick={() => setPage((p) => Math.max(1, p - 1))}>
               <ChevronLeft size={13} />
               <span>Anterior</span>
             </button>
@@ -492,9 +520,7 @@ export function WorkspacesPanel({
             <button className="btn-action-card">Fechar</button>
           </form>
         </div>
-        <div className="terminal-buffer-meta">
-          IP, porta, CPU, memória e uptime indisponíveis no Maestri.
-        </div>
+        <div className="terminal-buffer-meta">IP, porta, CPU, memória e uptime indisponíveis no Maestri.</div>
         <pre>{bufferTerminal?.lastSnippet ?? 'Buffer indisponível.'}</pre>
       </dialog>
     </div>

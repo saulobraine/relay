@@ -14,11 +14,11 @@ interface Props {
 
 const accountColumns = {
   'Conta / Identificador': (acc: AccountStatus) => acc.name,
-  'Status': (acc: AccountStatus) => accountAvailability[acc.state],
-  'Score': (acc: AccountStatus) => acc.state === 'AUTH_ERROR' || acc.score < 0 ? null : acc.score,
-  'Terminais': (acc: AccountStatus) => acc.activeTerminalCount,
-  'Janela 5h': (acc: AccountStatus) => acc.state === 'AUTH_ERROR' ? null : acc.gemini5hRemaining,
-  'Semanal': (acc: AccountStatus) => acc.state === 'AUTH_ERROR' ? null : acc.geminiWeeklyRemaining,
+  Status: (acc: AccountStatus) => accountAvailability[acc.state],
+  Score: (acc: AccountStatus) => (acc.state === 'AUTH_ERROR' || acc.score < 0 ? null : acc.score),
+  Terminais: (acc: AccountStatus) => acc.activeTerminalCount,
+  'Janela 5h': (acc: AccountStatus) => (acc.state === 'AUTH_ERROR' ? null : acc.gemini5hRemaining),
+  Semanal: (acc: AccountStatus) => (acc.state === 'AUTH_ERROR' ? null : acc.geminiWeeklyRemaining)
 }
 
 type AccountSort = { column: keyof typeof accountColumns; direction: SortDirection }
@@ -26,8 +26,11 @@ type AccountSort = { column: keyof typeof accountColumns; direction: SortDirecti
 function isAccountSort(value: unknown): value is AccountSort | null {
   if (value === null) return true
   if (typeof value !== 'object' || !('column' in value) || !('direction' in value)) return false
-  return typeof value.column === 'string' && Object.hasOwn(accountColumns, value.column) &&
+  return (
+    typeof value.column === 'string' &&
+    Object.hasOwn(accountColumns, value.column) &&
     (value.direction === 'ascending' || value.direction === 'descending')
+  )
 }
 
 const accountAvailability: Record<AccountStatus['state'], number> = {
@@ -85,13 +88,17 @@ export function AccountsGrid({
           <thead>
             <tr>
               {(Object.keys(accountColumns) as (keyof typeof accountColumns)[]).map((column) => (
-                <SortableHeader key={column} label={column}
+                <SortableHeader
+                  key={column}
+                  label={column}
                   direction={sort?.column === column ? sort.direction : undefined}
-                  onClick={() => setSort((current) => ({
-                    column,
-                    direction: current?.column === column && current.direction === 'ascending'
-                      ? 'descending' : 'ascending'
-                  }))}
+                  onClick={() =>
+                    setSort((current) => ({
+                      column,
+                      direction:
+                        current?.column === column && current.direction === 'ascending' ? 'descending' : 'ascending'
+                    }))
+                  }
                 />
               ))}
               <th style={{ textAlign: 'right' }}>Ação</th>
@@ -101,13 +108,11 @@ export function AccountsGrid({
             {orderedAccounts.map((acc) => {
               const isExcluded = excludedSet.has(acc.id.toLowerCase())
               const isMaestroPreset =
-                currentMaestroPresetAccountId &&
-                acc.id.toLowerCase() === currentMaestroPresetAccountId.toLowerCase()
+                currentMaestroPresetAccountId && acc.id.toLowerCase() === currentMaestroPresetAccountId.toLowerCase()
               const isLockedForMaestro = isMaestroPreset && excludeMaestroFromPool
               const isAuthError = acc.state === 'AUTH_ERROR'
 
               const { label: pillText, pillClass } = accountStatus(acc)
-
 
               return (
                 <tr key={acc.id}>
@@ -116,9 +121,7 @@ export function AccountsGrid({
                       <div className="table-acc-title-row">
                         <span className="table-acc-name">{acc.name}</span>
                         {acc.plan && (
-                          <span className={`badge-plan badge-plan-${acc.plan.toLowerCase()}`}>
-                            {acc.plan}
-                          </span>
+                          <span className={`badge-plan badge-plan-${acc.plan.toLowerCase()}`}>{acc.plan}</span>
                         )}
                       </div>
                       <span className="table-acc-id">ID: {acc.id.slice(0, 10).toUpperCase()}...</span>
@@ -150,7 +153,11 @@ export function AccountsGrid({
                     ) : (
                       <div className="table-meter-box">
                         <div className="table-meter-text">
-                          <span className={acc.gemini5hRemaining !== null && acc.gemini5hRemaining <= 10 ? 'txt-red-5h' : ''}>
+                          <span
+                            className={
+                              acc.gemini5hRemaining !== null && acc.gemini5hRemaining <= 10 ? 'txt-red-5h' : ''
+                            }
+                          >
                             {acc.gemini5hRemaining !== null ? `${acc.gemini5hRemaining}%` : '-'}
                           </span>
                           <span className="table-reset">Reset {formatReset(acc.gemini5hResetsAt)}</span>
@@ -170,7 +177,13 @@ export function AccountsGrid({
                     ) : (
                       <div className="table-meter-box">
                         <div className="table-meter-text">
-                          <span className={acc.geminiWeeklyRemaining !== null && acc.geminiWeeklyRemaining <= 10 ? 'txt-red-weekly' : ''}>
+                          <span
+                            className={
+                              acc.geminiWeeklyRemaining !== null && acc.geminiWeeklyRemaining <= 10
+                                ? 'txt-red-weekly'
+                                : ''
+                            }
+                          >
                             {acc.geminiWeeklyRemaining !== null ? `${acc.geminiWeeklyRemaining}%` : '-'}
                           </span>
                           <span className="table-reset">Reset {formatReset(acc.geminiWeeklyResetsAt)}</span>
@@ -210,8 +223,7 @@ export function AccountsGrid({
       {accounts.map((acc) => {
         const isExcluded = excludedSet.has(acc.id.toLowerCase())
         const isMaestroPreset =
-          currentMaestroPresetAccountId &&
-          acc.id.toLowerCase() === currentMaestroPresetAccountId.toLowerCase()
+          currentMaestroPresetAccountId && acc.id.toLowerCase() === currentMaestroPresetAccountId.toLowerCase()
         const isLockedForMaestro = isMaestroPreset && excludeMaestroFromPool
         const isAuthError = acc.state === 'AUTH_ERROR'
 
@@ -221,26 +233,16 @@ export function AccountsGrid({
         const isScore100 = acc.score === 100
 
         return (
-          <div
-            key={acc.id}
-            className={`account-card-box ${isMaestroPreset ? 'card-maestro-preset' : ''}`}
-          >
+          <div key={acc.id} className={`account-card-box ${isMaestroPreset ? 'card-maestro-preset' : ''}`}>
             {/* Header: Title + Status Pill */}
             <div className="card-header-row">
               <div className="card-title-group">
                 <div className="account-title-row">
                   <span className="account-title">{acc.name}</span>
-                  {acc.plan && (
-                    <span className={`badge-plan badge-plan-${acc.plan.toLowerCase()}`}>
-                      {acc.plan}
-                    </span>
-                  )}
+                  {acc.plan && <span className={`badge-plan badge-plan-${acc.plan.toLowerCase()}`}>{acc.plan}</span>}
                 </div>
                 <div className="account-submeta">
-                  Score:{' '}
-                  <span className={isScore100 ? 'score-val-100' : 'score-val-plain'}>
-                    {scoreDisplay}
-                  </span>{' '}
+                  Score: <span className={isScore100 ? 'score-val-100' : 'score-val-plain'}>{scoreDisplay}</span>{' '}
                   &nbsp;·&nbsp; Terminais: {acc.activeTerminalCount}
                 </div>
                 {isMaestroPreset && (
@@ -285,23 +287,16 @@ export function AccountsGrid({
                         {acc.gemini5hRemaining !== null ? `${acc.gemini5hRemaining}%` : '-'}
                       </span>
                       <span className="meter-dot-sep">·</span>
-                      <span className="meter-reset-text">
-                        Reset {formatReset(acc.gemini5hResetsAt)}
-                      </span>
+                      <span className="meter-reset-text">Reset {formatReset(acc.gemini5hResetsAt)}</span>
                     </div>
                   </div>
                   <div className="progress-track">
                     <div
                       className={`progress-bar ${
-                        acc.gemini5hRemaining !== null && acc.gemini5hRemaining <= 10
-                          ? 'bar-red-5h'
-                          : 'bar-orange'
+                        acc.gemini5hRemaining !== null && acc.gemini5hRemaining <= 10 ? 'bar-red-5h' : 'bar-orange'
                       }`}
                       style={{
-                        width:
-                          acc.gemini5hRemaining === 0
-                            ? '0%'
-                            : `${acc.gemini5hRemaining ?? 0}%`
+                        width: acc.gemini5hRemaining === 0 ? '0%' : `${acc.gemini5hRemaining ?? 0}%`
                       }}
                     />
                   </div>
@@ -316,19 +311,16 @@ export function AccountsGrid({
                         className={`meter-pct-text ${
                           acc.geminiWeeklyRemaining !== null && acc.geminiWeeklyRemaining <= 10
                             ? 'pct-red-weekly'
-                            : acc.geminiWeeklyRemaining === 100 || (acc.geminiWeeklyRemaining !== null && acc.geminiWeeklyRemaining > 70)
+                            : acc.geminiWeeklyRemaining === 100 ||
+                                (acc.geminiWeeklyRemaining !== null && acc.geminiWeeklyRemaining > 70)
                               ? 'pct-emerald'
                               : 'pct-white'
                         }`}
                       >
-                        {acc.geminiWeeklyRemaining !== null
-                          ? `${acc.geminiWeeklyRemaining}%`
-                          : '-'}
+                        {acc.geminiWeeklyRemaining !== null ? `${acc.geminiWeeklyRemaining}%` : '-'}
                       </span>
                       <span className="meter-dot-sep">·</span>
-                      <span className="meter-reset-text">
-                        Reset {formatReset(acc.geminiWeeklyResetsAt)}
-                      </span>
+                      <span className="meter-reset-text">Reset {formatReset(acc.geminiWeeklyResetsAt)}</span>
                     </div>
                   </div>
                   <div className="progress-track">
@@ -349,17 +341,16 @@ export function AccountsGrid({
 
             {/* Card Footer */}
             <div className="card-footer-row">
-              <span className="account-monospace-id">
-                ID: {acc.id.slice(0, 10).toUpperCase()}...
-              </span>
+              <span className="account-monospace-id">ID: {acc.id.slice(0, 10).toUpperCase()}...</span>
 
               {isLockedForMaestro ? (
                 <button
+                  type="button"
                   className="btn-action-card btn-maestro-reserved"
-                  onClick={() => onToggleExclude(acc.id)}
+                  disabled
                   title="Esta conta está blindada para o Maestro e protegida do pool de especialistas"
                 >
-                  {isExcluded ? '+ Incluir no Pool' : 'Reservada Maestro'}
+                  Reservada Maestro
                 </button>
               ) : (
                 <button

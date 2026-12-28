@@ -87,20 +87,20 @@ export const MOCK_SNAPSHOT: RelaySnapshot = {
       'STOPPED'
     ]
     const acc = boundAccounts[i % boundAccounts.length]
-    const health = i < 89 ? (i % 5 === 0 ? 'IDLE' : 'ACTIVE') : healths[i % healths.length]
+    const health = i < 89 ? (i % 5 === 0 ? 'IDLE' : 'ACTIVE') : (healths[i % healths.length] ?? 'ACTIVE')
     return {
       id: `term-${String(i + 1).padStart(3, '0')}`,
       name: `${names[i % names.length]}-${String(i + 1).padStart(2, '0')}`,
       workspaceId: `ws-${(i % 3) + 1}`,
-      workspaceName: workspaces[i % workspaces.length],
+      workspaceName: workspaces[i % workspaces.length] ?? 'Relay',
       managerTerminalId: 'mgr-1',
       floorName: null,
       isManager: false,
       canSwapAccount: i % 4 !== 0,
       currentModel: i % 4 === 0 ? null : { name: 'Gemini 3.8 Flash', effort: 'medium' },
       agentType: i % 4 === 0 ? 'codex' : 'antigravity_cli',
-      accountId: i % 4 === 0 ? null : acc.id,
-      accountName: i % 4 === 0 ? 'Codex (QA)' : acc.name,
+      accountId: i % 4 === 0 || !acc ? null : acc.id,
+      accountName: i % 4 === 0 || !acc ? 'Codex (QA)' : acc.name,
       health,
       lastSnippet:
         health === 'RATE_LIMITED'

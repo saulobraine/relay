@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useChoice } from '../usePreference'
 import { Download, Monitor, Search, Shield, Sliders, Trash2, Zap } from 'lucide-react'
 import type { AccountStatus, AppUpdateStatus, RelayConfig, RelayEvent } from '@shared/types'
@@ -8,7 +8,7 @@ interface Props {
   events: RelayEvent[]
   accounts?: AccountStatus[]
   currentMaestroPresetAccountId?: string | null
-  updateStatus?: AppUpdateStatus
+  updateStatus?: AppUpdateStatus | undefined
   onUpdateConfig: (patch: Partial<RelayConfig>) => Promise<void>
   onClearLogs: () => Promise<void>
 }
@@ -65,13 +65,26 @@ export function LogsAndSettings({
   onClearLogs
 }: Props) {
   const [checkingUpdates, setCheckingUpdates] = useState(false)
-  const [levelFilter, setLevelFilter] = useChoice<LogLevelFilter>('logs.level', 'all', ['all', 'info', 'warn', 'error', 'success'])
+  const [levelFilter, setLevelFilter] = useChoice<LogLevelFilter>('logs.level', 'all', [
+    'all',
+    'info',
+    'warn',
+    'error',
+    'success'
+  ])
   const [logSearch, setLogSearch] = useState('')
   const [confirmClear, setConfirmClear] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [logMessage, setLogMessage] = useState('')
   const logFeed = useRef<HTMLDivElement>(null)
   const followingLogs = useRef(true)
+  const updateResetTimer = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (updateResetTimer.current !== null) window.clearTimeout(updateResetTimer.current)
+    }
+  }, [])
 
   const selectedMaestroAcc = config.maestroDedicatedAccountId ?? ''
 
@@ -85,22 +98,24 @@ export function LogsAndSettings({
 
   const filteredEvents = useMemo(() => {
     const q = logSearch.trim().toLowerCase()
-    return events.filter((ev) => {
-      if (levelFilter !== 'all' && ev.level !== levelFilter) return false
-      if (q) {
-        const text = [
-          ev.message,
-          ev.workspaceName ?? '',
-          ev.terminalName ?? '',
-          ev.fromAccount ?? '',
-          ev.toAccount ?? ''
-        ]
-          .join(' ')
-          .toLowerCase()
-        if (!text.includes(q)) return false
-      }
-      return true
-    }).sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    return events
+      .filter((ev) => {
+        if (levelFilter !== 'all' && ev.level !== levelFilter) return false
+        if (q) {
+          const text = [
+            ev.message,
+            ev.workspaceName ?? '',
+            ev.terminalName ?? '',
+            ev.fromAccount ?? '',
+            ev.toAccount ?? ''
+          ]
+            .join(' ')
+            .toLowerCase()
+          if (!text.includes(q)) return false
+        }
+        return true
+      })
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
   }, [events, levelFilter, logSearch])
 
   useLayoutEffect(() => {
@@ -128,7 +143,7 @@ export function LogsAndSettings({
       try {
         await window.relay.checkForUpdates()
       } finally {
-        setTimeout(() => setCheckingUpdates(false), 1200)
+        updateResetTimer.current = window.setTimeout(() => setCheckingUpdates(false), 1200)
       }
     }
   }
@@ -150,7 +165,9 @@ export function LogsAndSettings({
       {/* LEFT COLUMN: CONFIGURATION CARDS */}
       <div className="settings-config-column card">
         <header className="settings-card-heading">
-          <span className="settings-heading-icon"><Monitor size={16} /></span>
+          <span className="settings-heading-icon">
+            <Monitor size={16} />
+          </span>
           <div>
             <h2>Configurações Gerais &amp; Failover</h2>
             <p>Diretivas de automação e integração local</p>
@@ -164,19 +181,39 @@ export function LogsAndSettings({
 
           <div className="thresholds-grid">
             <label className="settings-range">
-              <span>Timeout de Resposta <strong>{config.quotaTimeoutSeconds}s</strong></span>
+              <span>
+                Timeout de Resposta <strong>{config.quotaTimeoutSeconds}s</strong>
+              </span>
               <span className="settings-range-control">
-                <input type="range" min={5} max={60} value={config.quotaTimeoutSeconds}
-                  onChange={(e) => void onUpdateConfig({ quotaTimeoutSeconds: e.target.valueAsNumber })} />
-                <span className="settings-range-scale"><span>5s</span><span>60s</span></span>
+                <input
+                  type="range"
+                  min={5}
+                  max={60}
+                  value={config.quotaTimeoutSeconds}
+                  onChange={(e) => void onUpdateConfig({ quotaTimeoutSeconds: e.target.valueAsNumber })}
+                />
+                <span className="settings-range-scale">
+                  <span>5s</span>
+                  <span>60s</span>
+                </span>
               </span>
             </label>
             <label className="settings-range settings-range-threshold">
-              <span>Limite da janela 5h <strong>≤ {config.min5hPercent}%</strong></span>
+              <span>
+                Limite da janela 5h <strong>≤ {config.min5hPercent}%</strong>
+              </span>
               <span className="settings-range-control">
-                <input type="range" min={1} max={50} value={config.min5hPercent}
-                  onChange={(e) => void onUpdateConfig({ min5hPercent: e.target.valueAsNumber })} />
-                <span className="settings-range-scale"><span>1%</span><span>50%</span></span>
+                <input
+                  type="range"
+                  min={1}
+                  max={50}
+                  value={config.min5hPercent}
+                  onChange={(e) => void onUpdateConfig({ min5hPercent: e.target.valueAsNumber })}
+                />
+                <span className="settings-range-scale">
+                  <span>1%</span>
+                  <span>50%</span>
+                </span>
               </span>
             </label>
 
@@ -188,9 +225,7 @@ export function LogsAndSettings({
                   min={1}
                   max={50}
                   value={config.minWeeklyPercent}
-                  onChange={(e) =>
-                    void onUpdateConfig({ minWeeklyPercent: Number(e.target.value) || 5 })
-                  }
+                  onChange={(e) => void onUpdateConfig({ minWeeklyPercent: Number(e.target.value) || 5 })}
                 />
                 <span className="unit-tag">%</span>
               </div>
@@ -243,10 +278,15 @@ export function LogsAndSettings({
           />
           <label className="field">
             Política de Roteamento de Reserva
-            <select className="select-input" value={config.fallbackRoutingPolicy}
-              onChange={(e) => void onUpdateConfig({
-                fallbackRoutingPolicy: e.target.value === 'least-loaded' ? 'least-loaded' : 'score'
-              })}>
+            <select
+              className="select-input"
+              value={config.fallbackRoutingPolicy}
+              onChange={(e) =>
+                void onUpdateConfig({
+                  fallbackRoutingPolicy: e.target.value === 'least-loaded' ? 'least-loaded' : 'score'
+                })
+              }
+            >
               <option value="score">Maior score</option>
               <option value="least-loaded">Menos terminais ativos</option>
             </select>
@@ -255,77 +295,76 @@ export function LogsAndSettings({
 
         <details className="settings-advanced">
           <summary>Preferências do Maestro e do Windows</summary>
-        <section className="settings-section">
-          <div className="card-header-inline">
-            <Shield size={14} className="icon-purple" />
-            <div className="card-title">Conta Dedicada do Maestro (Preset &amp; Proteção)</div>
-          </div>
+          <section className="settings-section">
+            <div className="card-header-inline">
+              <Shield size={14} className="icon-purple" />
+              <div className="card-title">Conta Dedicada do Maestro (Preset &amp; Proteção)</div>
+            </div>
 
-          <div className="field">
-            <label>Conta do Preset Maestro (preferences.json)</label>
-            <select
-              value={selectedMaestroAcc}
-              onChange={(e) =>
-                void onUpdateConfig({ maestroDedicatedAccountId: e.target.value || null })
-              }
-              className="select-input"
-            >
-              <option value="">
-                {currentMaestroPresetAccountId
-                  ? `Usar conta do preset (${accounts.find((acc) =>
-                      acc.id.toLowerCase() === currentMaestroPresetAccountId.toLowerCase()
-                    )?.name ?? currentMaestroPresetAccountId.slice(0, 10)})`
-                  : '(Nenhuma Selecionada)'}
-              </option>
-              {accounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} — {acc.id.slice(0, 8)}... ({acc.state})
+            <div className="field">
+              <label>Conta do Preset Maestro (preferences.json)</label>
+              <select
+                value={selectedMaestroAcc}
+                onChange={(e) => void onUpdateConfig({ maestroDedicatedAccountId: e.target.value || null })}
+                className="select-input"
+              >
+                <option value="">
+                  {currentMaestroPresetAccountId
+                    ? `Usar conta do preset (${
+                        accounts.find((acc) => acc.id.toLowerCase() === currentMaestroPresetAccountId.toLowerCase())
+                          ?.name ?? currentMaestroPresetAccountId.slice(0, 10)
+                      })`
+                    : '(Nenhuma Selecionada)'}
                 </option>
-              ))}
-            </select>
-          </div>
+                {accounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} — {acc.id.slice(0, 8)}... ({acc.state})
+                  </option>
+                ))}
+              </select>
+            </div>
 
-          <ToggleRow
-            label="Blindar conta do Maestro no pool"
-            description="Impede que a conta dedicada do Maestro seja recrutada para especialistas durante auto-failover."
-            checked={config.excludeMaestroFromPool}
-            onChange={(val) => void onUpdateConfig({ excludeMaestroFromPool: val })}
-          />
-        </section>
-        <section className="settings-section">
-          <div className="card-header-inline">
-            <Zap size={14} className="icon-emerald" />
-            <div className="card-title">Limites &amp; Automação</div>
-          </div>
+            <ToggleRow
+              label="Blindar conta do Maestro no pool"
+              description="Impede que a conta dedicada do Maestro seja recrutada para especialistas durante auto-failover."
+              checked={config.excludeMaestroFromPool}
+              onChange={(val) => void onUpdateConfig({ excludeMaestroFromPool: val })}
+            />
+          </section>
+          <section className="settings-section">
+            <div className="card-header-inline">
+              <Zap size={14} className="icon-emerald" />
+              <div className="card-title">Limites &amp; Automação</div>
+            </div>
 
-          <ToggleRow
-            label="Somente workspace em foco"
-            description="Desative para incluir os outros workspaces abertos no Maestri."
-            checked={config.onlyActiveWorkspace}
-            onChange={(val) => void onUpdateConfig({ onlyActiveWorkspace: val })}
-          />
+            <ToggleRow
+              label="Somente workspace em foco"
+              description="Desative para incluir os outros workspaces abertos no Maestri."
+              checked={config.onlyActiveWorkspace}
+              onChange={(val) => void onUpdateConfig({ onlyActiveWorkspace: val })}
+            />
 
-          <ToggleRow
-            label="Auto-Rebalanceamento de carga"
-            description="Redistribui terminais ociosos quando há contas READY com score superior."
-            checked={config.autoRebalance}
-            onChange={(val) => void onUpdateConfig({ autoRebalance: val })}
-          />
+            <ToggleRow
+              label="Auto-Rebalanceamento de carga"
+              description="Redistribui terminais ociosos quando há contas READY com score superior."
+              checked={config.autoRebalance}
+              onChange={(val) => void onUpdateConfig({ autoRebalance: val })}
+            />
 
-          <ToggleRow
-            label="Iniciar junto com o Windows"
-            description="Inicia minimizado na bandeja do sistema após login."
-            checked={config.openAtLogin}
-            onChange={(val) => void onUpdateConfig({ openAtLogin: val })}
-          />
+            <ToggleRow
+              label="Iniciar junto com o Windows"
+              description="Inicia minimizado na bandeja do sistema após login."
+              checked={config.openAtLogin}
+              onChange={(val) => void onUpdateConfig({ openAtLogin: val })}
+            />
 
-          <ToggleRow
-            label="Minimizar para a bandeja ao fechar"
-            description="Mantém o watchdog ativo em background ao fechar a janela."
-            checked={config.minimizeToTray}
-            onChange={(val) => void onUpdateConfig({ minimizeToTray: val })}
-          />
-        </section>
+            <ToggleRow
+              label="Minimizar para a bandeja ao fechar"
+              description="Mantém o watchdog ativo em background ao fechar a janela."
+              checked={config.minimizeToTray}
+              onChange={(val) => void onUpdateConfig({ minimizeToTray: val })}
+            />
+          </section>
         </details>
 
         <section className="settings-section">
@@ -356,9 +395,7 @@ export function LogsAndSettings({
               disabled={checkingUpdates || updateStatus?.state === 'checking' || updateStatus?.state === 'downloading'}
               onClick={() => void handleCheckUpdates()}
             >
-              {checkingUpdates || updateStatus?.state === 'checking'
-                ? 'Verificando…'
-                : 'Verificar atualizações'}
+              {checkingUpdates || updateStatus?.state === 'checking' ? 'Verificando…' : 'Verificar atualizações'}
             </button>
           </div>
         </section>
@@ -369,27 +406,45 @@ export function LogsAndSettings({
         <div className="logs-panel-card">
           <div className="logs-header">
             <div className="logs-title-group">
-              <span className="logs-console-lights" aria-hidden="true"><i /><i /><i /></span>
+              <span className="logs-console-lights" aria-hidden="true">
+                <i />
+                <i />
+                <i />
+              </span>
               <span className="card-title">Live Stream de Eventos e Auditoria</span>
               <span className="logs-live-badge">
                 <span className="dot dot-green" />
                 STREAMING
               </span>
             </div>
-
-
           </div>
 
           {confirmClear && (
             <div className="logs-clear-confirm" role="group" aria-label="Confirmar limpeza de logs">
               <span>Apagar todo o histórico local de eventos?</span>
-              <button type="button" className="btn-action-card" disabled={clearing} onClick={() => setConfirmClear(false)}>Cancelar</button>
-              <button type="button" className="btn-action-card" disabled={clearing} onClick={() => void handleClearLogs()}>
+              <button
+                type="button"
+                className="btn-action-card"
+                disabled={clearing}
+                onClick={() => setConfirmClear(false)}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                className="btn-action-card"
+                disabled={clearing}
+                onClick={() => void handleClearLogs()}
+              >
                 {clearing ? 'Limpando…' : 'Confirmar limpeza'}
               </button>
             </div>
           )}
-          {logMessage && <span role="status" className="muted">{logMessage}</span>}
+          {logMessage && (
+            <span role="status" className="muted">
+              {logMessage}
+            </span>
+          )}
 
           <div className="logs-toolbar">
             <div className="logs-level-filters">
@@ -425,28 +480,28 @@ export function LogsAndSettings({
               </button>
             </div>
             <div className="logs-header-actions">
-            <button
-              type="button"
-              className="btn-action-card btn-pause btn-icon-inline"
-              onClick={handleExportLogs}
-              disabled={filteredEvents.length === 0}
-              title="Exportar eventos filtrados em JSON"
-            >
-              <Download size={12} />
-              <span>JSON</span>
-            </button>
-            <button
-              type="button"
-              className="btn-action-card btn-icon-inline"
-              disabled={events.length === 0 || clearing}
-              onClick={() => {
-                setLogMessage('')
-                setConfirmClear(true)
-              }}
-            >
-              <Trash2 size={12} />
-              <span>Limpar</span>
-            </button>
+              <button
+                type="button"
+                className="btn-action-card btn-pause btn-icon-inline"
+                onClick={handleExportLogs}
+                disabled={filteredEvents.length === 0}
+                title="Exportar eventos filtrados em JSON"
+              >
+                <Download size={12} />
+                <span>JSON</span>
+              </button>
+              <button
+                type="button"
+                className="btn-action-card btn-icon-inline"
+                disabled={events.length === 0 || clearing}
+                onClick={() => {
+                  setLogMessage('')
+                  setConfirmClear(true)
+                }}
+              >
+                <Trash2 size={12} />
+                <span>Limpar</span>
+              </button>
             </div>
           </div>
 
@@ -461,7 +516,6 @@ export function LogsAndSettings({
                 onChange={(e) => setLogSearch(e.target.value)}
               />
             </div>
-
           </div>
           <div
             className="logs-terminal-feed"
@@ -489,23 +543,21 @@ export function LogsAndSettings({
                 return (
                   <div key={ev.id} className={`log-entry log-entry-${ev.level}`}>
                     <div className="log-entry-meta">
-                      <span className="log-line-number" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+                      <span className="log-line-number" aria-hidden="true">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
                       <span className="log-time">[{time}]</span>
                       <span className={`log-level-badge ${badge.cls}`}>[{badge.tag}]</span>
                     </div>
                     <div className="log-entry-message">
                       <div className="log-context">
-                      {ev.workspaceName && (
-                        <span className="log-meta-tag">{ev.workspaceName}</span>
-                      )}
-                      {ev.terminalName && (
-                        <span className="log-meta-tag log-meta-terminal">{ev.terminalName}</span>
-                      )}
-                      {ev.fromAccount && ev.toAccount && (
-                        <span className="log-swap-arrow">
-                          {ev.fromAccount} → <strong>{ev.toAccount}</strong>
-                        </span>
-                      )}
+                        {ev.workspaceName && <span className="log-meta-tag">{ev.workspaceName}</span>}
+                        {ev.terminalName && <span className="log-meta-tag log-meta-terminal">{ev.terminalName}</span>}
+                        {ev.fromAccount && ev.toAccount && (
+                          <span className="log-swap-arrow">
+                            {ev.fromAccount} → <strong>{ev.toAccount}</strong>
+                          </span>
+                        )}
                       </div>
                       {ev.message}
                     </div>
