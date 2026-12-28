@@ -156,8 +156,9 @@ it('coalesce refreshes de cota simultâneos e libera o estado ao concluir', asyn
 
   const first = scheduler.refreshQuotasLive()
   const second = scheduler.refreshQuotasLive()
-  expect(mocks.fetchAllLiveAccountUsages).toHaveBeenCalledOnce()
   expect(scheduler.getSnapshot().isRefreshingQuotas).toBe(true)
+  // collectLiveQuotas relê o inventário persistido antes de consultar a CLI
+  await vi.waitFor(() => expect(mocks.fetchAllLiveAccountUsages).toHaveBeenCalledOnce())
 
   const live = [account({ score: 91 })]
   resolveLive(live)
@@ -256,4 +257,53 @@ it('protege a conta escolhida no Relay mesmo se o Maestri não gravar o preset',
       targetAccount: expect.objectContaining({ id: 'reserved' })
     })
   )
+})
+
+it('recusa troca manual para a conta blindada do Maestro', async () => {
+  await scheduler.pollTerminals(false)
+  mocks.fetchAllLiveAccountUsages.mockResolvedValue([account(), account({ id: 'reserved', name: 'Reservada' })])
+
+  const result = await scheduler.swapTerminalToBest('primeiro-agent', 'reserved')
+
+  expect(result.ok).toBe(false)
+  expect(result.message).toContain('blindada para o Maestro')
+  expect(mocks.executeTerminalFailover).not.toHaveBeenCalled()
+  expect(scheduler.getSnapshot().events[0]).toMatchObject({
+    level: 'warn',
+    message: expect.stringContaining('blindada para o Maestro')
+  })
+  // a conta dedicada configurada no Relay também é protegida (case-insensitive)
+  await scheduler.updateConfig({ maestroDedicatedAccountId: 'Dedicada' })
+  const dedicated = await scheduler.swapTerminalToBest('primeiro-agent', 'dedicada')
+  expect(dedicated.ok).toBe(false)
+  expect(mocks.executeTerminalFailover).not.toHaveBeenCalled()
+  // e a blindagem pode ser desligada pela preferência
+  await scheduler.updateConfig({ excludeMaestroFromPool: false })
+  mocks.fetchAllLiveAccountUsages.mockResolvedValue([account(), account({ id: 'dedicada', name: 'Dedicada' })])
+  mocks.executeTerminalFailover.mockResolvedValue({ ok: true, fromAccount: 'Alpha', toAccount: 'Dedicada' })
+  const allowed = await scheduler.swapTerminalToBest('primeiro-agent', 'dedicada')
+  expect(allowed.ok).toBe(true)
+})
+
+it('relê as contas persistidas a cada refresh ao vivo', async () => {
+  await scheduler.pollTerminals(false)
+  mocks.readAntigravityAccounts.mockClear()
+  mocks.fetchAllLiveAccountUsages.mockResolvedValue([account()])
+
+  await scheduler.refreshQuotasLive()
+
+  expect(mocks.readAntigravityAccounts).toHaveBeenCalledOnce()
+  expect(mocks.readMaestroPresetAccountId).toHaveBeenCalled()
+})
+
+it('deduplica e limita os avisos do escaneamento de terminais', async () => {
+  mocks.listLoadedWorkspaces.mockRejectedValue(new Error('offline'))
+  mocks.checkTerminal.mockRejectedValue(new Error('offline'))
+
+  await scheduler.pollTerminals(false)
+
+  const warning = scheduler.getSnapshot().terminalScanWarning ?? ''
+  const parts = warning.split(/(?<=: offline) /).filter(Boolean)
+  expect(new Set(parts).size).toBe(parts.length)
+  expect(parts.length).toBeLessThanOrEqual(5)
 })

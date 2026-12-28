@@ -250,9 +250,10 @@ export class RelayScheduler {
   }
 
   private async collectLiveQuotas(): Promise<void> {
-    if (this.persistedAccounts.length === 0) {
-      this.persistedAccounts = await readAntigravityAccounts()
-    }
+    // Sempre relê o inventário persistido (mesma semântica de refreshCachedQuotas):
+    // contas criadas/removidas no Maestri entram no refresh ao vivo.
+    this.persistedAccounts = await readAntigravityAccounts()
+    this.currentMaestroPresetAccountId = await readMaestroPresetAccountId()
     this.accounts = await fetchAllLiveAccountUsages(
       this.persistedAccounts,
       this.getActiveCountByAccountId(),
@@ -443,7 +444,8 @@ export class RelayScheduler {
 
     this.pipePath = pipePath
     this.terminals = nextTerminals
-    this.terminalScanWarning = warnings.length ? warnings.join(' ') : null
+    const uniqueWarnings = [...new Set(warnings)].slice(0, 5)
+    this.terminalScanWarning = uniqueWarnings.length > 0 ? uniqueWarnings.join(' ') : null
     this.emit()
   }
   private async evaluateAutoFailover(): Promise<void> {
@@ -518,6 +520,22 @@ export class RelayScheduler {
 
     if (this.swapLocks.has(terminalId)) {
       return { ok: false, message: 'Troca já está em andamento para este terminal.' }
+    }
+
+    const reservedAccountId = this.config.maestroDedicatedAccountId ?? this.currentMaestroPresetAccountId
+    if (
+      explicitAccountId &&
+      reservedAccountId &&
+      this.config.excludeMaestroFromPool &&
+      explicitAccountId.toLowerCase() === reservedAccountId.toLowerCase()
+    ) {
+      // Defesa em profundidade: a blindagem do Maestro não é só de UI.
+      const msg = `A conta "${explicitAccountId}" está blindada para o Maestro e não pode receber trocas manuais.`
+      await this.pushEvent('warn', msg, {
+        workspaceName: terminal.workspaceName,
+        terminalName: terminal.name
+      })
+      return { ok: false, message: msg }
     }
 
     this.swapLocks.add(terminalId)
