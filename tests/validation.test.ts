@@ -1,9 +1,7 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import {
   DEFAULT_RELAY_CONFIG,
   extractCanvasTerminals,
-  isRelaySnapshot,
-  isTerminalHealthState,
   parseAccountId,
   parseAccountPlan,
   parseActiveWorkspaceId,
@@ -164,16 +162,16 @@ it('valida status do Maestri e retorna objeto vazio em payload inválido', () =>
     ]
   })
   expect(status.providers?.[0]).toMatchObject({ id: 'p1', state: 'ready' })
-  expect(parseMaestriStatus({ providers: 'quebrado' })).toEqual({})
-  expect(parseMaestriStatus(null)).toEqual({})
 })
 
-it('reconhece estados de saúde e formato de snapshot do Relay', () => {
-  expect(isTerminalHealthState('ACTIVE')).toBe(true)
-  expect(isTerminalHealthState('RATE_LIMITED')).toBe(true)
-  expect(isTerminalHealthState('active')).toBe(false)
-  expect(isTerminalHealthState(null)).toBe(false)
-  expect(isRelaySnapshot({ config: {}, accounts: [] })).toBe(true)
-  expect(isRelaySnapshot({ config: {} })).toBe(false)
-  expect(isRelaySnapshot(null)).toBe(false)
+it('descarta payload do Maestri fora do schema e avisa no log', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect(parseMaestriStatus({ providers: 'quebrado' })).toEqual({})
+  expect(warn).toHaveBeenCalledOnce()
+  expect(warn.mock.calls[0]?.[0]).toContain('Status do Maestri descartado')
+  warn.mockClear()
+  // ausência do arquivo de status não é mismatch de schema e não deve gerar ruído
+  expect(parseMaestriStatus(null)).toEqual({})
+  expect(warn).not.toHaveBeenCalled()
+  warn.mockRestore()
 })

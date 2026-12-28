@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AccountPlan, RelayConfig, RelayEvent, RelaySnapshot, TerminalHealthState } from '../shared/types'
+import type { AccountPlan, RelayConfig, RelayEvent } from '../shared/types'
 
 export const DEFAULT_RELAY_CONFIG: RelayConfig = {
   autoFailover: true,
@@ -307,7 +307,15 @@ export type MaestriStatusProvider = NonNullable<MaestriStatus['providers']>[numb
 
 export function parseMaestriStatus(raw: unknown): MaestriStatus {
   const parsed = maestriStatusSchema.safeParse(raw)
-  return parsed.success ? parsed.data : {}
+  if (parsed.success) return parsed.data
+  // Payload presente mas fora do schema: descarta e avisa (evita falha silenciosa de leitura de cotas).
+  if (typeof raw === 'object' && raw !== null) {
+    console.warn(
+      '[relay] Status do Maestri descartado por mismatch de schema:',
+      parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`).join(' | ')
+    )
+  }
+  return {}
 }
 
 const agyBucketSchema = z.object({
@@ -350,21 +358,4 @@ export function parseAccountPlan(raw: unknown): AccountPlan | null {
   if (typeof raw !== 'string') return null
   const upper = raw.toUpperCase()
   return ACCOUNT_PLANS.find((plan) => plan === upper) ?? null
-}
-
-const TERMINAL_HEALTH_STATES: readonly TerminalHealthState[] = [
-  'ACTIVE',
-  'IDLE',
-  'RATE_LIMITED',
-  'AUTH_ERROR',
-  'STOPPED',
-  'UNKNOWN'
-]
-
-export function isTerminalHealthState(value: unknown): value is TerminalHealthState {
-  return typeof value === 'string' && TERMINAL_HEALTH_STATES.some((state) => state === value)
-}
-
-export function isRelaySnapshot(value: unknown): value is RelaySnapshot {
-  return typeof value === 'object' && value !== null && 'config' in value && 'accounts' in value
 }
