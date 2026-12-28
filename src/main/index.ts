@@ -5,8 +5,20 @@ import { RelayScheduler } from './engine/scheduler'
 import { checkForUpdates, initAutoUpdater, installUpdate } from './engine/autoUpdater'
 import { readAntigravityAccounts } from './maestri/workspaceReader'
 import { fetchAvailableAccountModels } from './quota/accountCollector'
+import { parseAccountId, parseTerminalId, relayConfigPatchSchema } from './validation'
 
 let mainWindow: BrowserWindow | null = null
+
+function reportAsyncFailure(context: string, error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error)
+  void scheduler.logEvent('warn', `${context}: ${message}`)
+}
+
+function runSafely(context: string, task: () => void | Promise<void>): void {
+  void Promise.resolve()
+    .then(task)
+    .catch((error: unknown) => reportAsyncFailure(context, error))
+}
 let tray: Tray | null = null
 let isQuitting = false
 
@@ -31,8 +43,10 @@ function createWindow(): void {
     title: 'Relay — Maestri Account Broker',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
-      sandbox: false,
-      contextIsolation: true
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true
     }
   })
 
@@ -57,8 +71,8 @@ function createWindow(): void {
     }
   })
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  if (process.env['ELECTRON_RENDERER_URL']) {
+    void mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
   }
@@ -83,7 +97,7 @@ function setupTray(): void {
     {
       label: 'Atualizar Cotas Agora',
       click: () => {
-        void scheduler.refreshCachedQuotas()
+        runSafely('Falha ao atualizar cotas', () => scheduler.refreshCachedQuotas())
       }
     },
     { type: 'separator' },
@@ -109,22 +123,34 @@ function applyAutoLaunch(enabled: boolean): void {
 
 function registerIpc(): void {
   ipcMain.handle('relay:getSnapshot', () => scheduler.getSnapshot())
-  ipcMain.handle('relay:refreshQuotas', () => scheduler.refreshCachedQuotas())
+  ipcMain.handle('relay:refreshQuotas', () => scheduler.refreshQuotasLive())
   ipcMain.handle('relay:refreshTerminals', () => scheduler.pollTerminals(false))
   ipcMain.handle('relay:clearLogs', () => scheduler.clearLogs())
-  ipcMain.handle('relay:getAccountModels', async (_event, accountId: string): Promise<AccountModelResult> => {
+  ipcMain.handle('relay:getAccountModels', async (_event, rawAccountId: unknown): Promise<AccountModelResult> => {
+    const accountId = parseAccountId(rawAccountId)
+    if (!accountId) return { ok: false, message: 'Identificador de conta inválido.' }
     const accounts = await readAntigravityAccounts()
     const account = accounts.find((candidate) => candidate.id === accountId)
     return account
       ? fetchAvailableAccountModels(account)
       : { ok: false, message: 'Conta Antigravity não encontrada no Maestri.' }
   })
-  ipcMain.handle(
-    'relay:swapTerminal',
-    (_event, terminalId: string, explicitAccountId?: string) =>
-      scheduler.swapTerminalToBest(terminalId, explicitAccountId)
-  )
-  ipcMain.handle('relay:updateConfig', async (_event, patch: Partial<RelayConfig>) => {
+  ipcMain.handle('relay:swapTerminal', async (_event, rawTerminalId: unknown, rawExplicitAccountId?: unknown) => {
+    const terminalId = parseTerminalId(rawTerminalId)
+    if (!terminalId) return { ok: false, message: 'Identificador de terminal inválido.' }
+    const explicitAccountId =
+      rawExplicitAccountId === undefined || rawExplicitAccountId === null
+        ? undefined
+        : (parseAccountId(rawExplicitAccountId) ?? undefined)
+    return scheduler.swapTerminalToBest(terminalId, explicitAccountId)
+  })
+  ipcMain.handle('relay:updateConfig', async (_event, rawPatch: unknown) => {
+    const parsedPatch = relayConfigPatchSchema.safeParse(rawPatch)
+    if (!parsedPatch.success) {
+      await scheduler.logEvent('warn', 'Pedido de configuração inválido foi ignorado.')
+      return scheduler.getSnapshot().config
+    }
+    const patch: Partial<RelayConfig> = parsedPatch.data
     const updated = await scheduler.updateConfig(patch)
     if (typeof patch.openAtLogin === 'boolean') {
       applyAutoLaunch(patch.openAtLogin)
@@ -167,7 +193,11 @@ if (!singleLock) {
 
   void app.whenReady().then(async () => {
     registerIpc()
-    await scheduler.init()
+    try {
+      await scheduler.init()
+    } catch (error: unknown) {
+      reportAsyncFailure('Falha ao inicializar o scheduler', error)
+    }
     applyAutoLaunch(scheduler.getSnapshot().config.openAtLogin)
     setupTray()
     createWindow()
@@ -175,7 +205,7 @@ if (!singleLock) {
     scheduler.subscribe((snapshot) => {
       mainWindow?.webContents.send('relay:snapshot', snapshot)
     })
-    void scheduler.pollTerminals(false)
+    runSafely('Falha no escaneamento inicial', () => scheduler.pollTerminals(false))
     initAutoUpdater(scheduler)
   })
 
