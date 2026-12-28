@@ -14,7 +14,8 @@ import {
   parseRelayEvents,
   parseTerminalId,
   parseWorkspaceFile,
-  relayConfigPatchSchema
+  relayConfigPatchSchema,
+  MAX_EXCLUDED_ACCOUNTS
 } from '../src/main/validation'
 
 it('recupera campos inválidos da configuração sem descartar os válidos', () => {
@@ -174,4 +175,74 @@ it('descarta payload do Maestri fora do schema e avisa no log', () => {
   expect(parseMaestriStatus(null)).toEqual({})
   expect(warn).not.toHaveBeenCalled()
   warn.mockRestore()
+})
+
+it('aceita campos nulos no status do Maestri e preserva os demais providers', () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const status = parseMaestriStatus({
+    providers: [
+      {
+        id: 'p1',
+        name: 'Antigravity',
+        state: null,
+        error: null,
+        lastSuccessAt: null,
+        plan: null,
+        meters: null
+      },
+      { id: 'sem-nome' },
+      {
+        id: 'p2',
+        name: 'Outra',
+        state: 'ready',
+        meters: [{ id: 'Gemini Models', windows: [{ id: 'gemini-5h', usedPercent: 30, resetsAt: null }] }]
+      }
+    ]
+  })
+  expect(status.providers?.map((provider) => provider.id)).toEqual(['p1', 'p2'])
+  expect(status.providers?.[1]).toMatchObject({ state: 'ready', meters: [{ id: 'Gemini Models' }] })
+  expect(warn).toHaveBeenCalledOnce()
+  expect(warn.mock.calls[0]?.[0]).toContain('1 provider(s) do Maestri descartado(s)')
+  warn.mockRestore()
+})
+
+it('descarta apenas a conta inválida nas preferências e preserva o preset do Maestro', () => {
+  const prefs = parsePreferences({
+    payload: {
+      agentAccounts: [
+        { id: 'a', name: 'Alpha', cli: 'antigravity' },
+        { name: 'Sem id', cli: 'antigravity' },
+        'lixo',
+        { id: 'c', name: 'Charlie', cli: 'antigravity' }
+      ],
+      agentPresets: [{ name: 'Maestro', accountId: 'a' }, { accountId: 'sem-nome' }]
+    }
+  })
+  expect(prefs?.payload.agentAccounts.map((account) => account.id)).toEqual(['a', 'c'])
+  expect(prefs?.payload.agentPresets).toEqual([{ name: 'Maestro', accountId: 'a' }])
+  expect(
+    parseAntigravityAccounts({
+      payload: {
+        agentAccounts: [
+          { name: 'Sem id', cli: 'antigravity' },
+          { id: 'a', name: 'Alpha', cli: 'antigravity' }
+        ]
+      }
+    })
+  ).toEqual([{ id: 'a', name: 'Alpha', cli: 'antigravity', kind: 'signIn' }])
+})
+
+it('aplica limites de tamanho e quantidade aos identificadores da configuração', () => {
+  expect(relayConfigPatchSchema.safeParse({ maestroDedicatedAccountId: 'x'.repeat(129) }).success).toBe(false)
+  expect(relayConfigPatchSchema.safeParse({ maestroDedicatedAccountId: '' }).success).toBe(false)
+  expect(relayConfigPatchSchema.safeParse({ maestroDedicatedAccountId: 'conta-1' }).success).toBe(true)
+  expect(relayConfigPatchSchema.safeParse({ maestroDedicatedAccountId: null }).success).toBe(true)
+  const tooMany = Array.from({ length: MAX_EXCLUDED_ACCOUNTS + 1 }, (_, index) => `conta-${index}`)
+  expect(relayConfigPatchSchema.safeParse({ excludedAccountIds: tooMany }).success).toBe(false)
+  expect(relayConfigPatchSchema.safeParse({ excludedAccountIds: [''] }).success).toBe(false)
+  // load tolera excesso caindo no padrão sem derrubar o resto
+  expect(parseRelayConfig({ excludedAccountIds: tooMany, autoFailover: false })).toMatchObject({
+    excludedAccountIds: [],
+    autoFailover: false
+  })
 })

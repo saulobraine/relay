@@ -18,11 +18,14 @@ export const DEFAULT_RELAY_CONFIG: RelayConfig = {
   excludedAccountIds: []
 }
 
+const ACCOUNT_ID_MAX_LENGTH = 128
+export const MAX_EXCLUDED_ACCOUNTS = 200
+
 const relayConfigShape = {
   autoFailover: z.boolean(),
   autoRebalance: z.boolean(),
   onlyActiveWorkspace: z.boolean(),
-  maestroDedicatedAccountId: z.string().nullable(),
+  maestroDedicatedAccountId: z.string().min(1).max(ACCOUNT_ID_MAX_LENGTH).nullable(),
   excludeMaestroFromPool: z.boolean(),
   quotaTimeoutSeconds: z.number().int().min(5).max(120),
   fallbackRoutingPolicy: z.enum(['score', 'least-loaded']),
@@ -32,7 +35,7 @@ const relayConfigShape = {
   terminalPollIntervalSeconds: z.number().int().min(10).max(600),
   openAtLogin: z.boolean(),
   minimizeToTray: z.boolean(),
-  excludedAccountIds: z.array(z.string())
+  excludedAccountIds: z.array(z.string().min(1).max(ACCOUNT_ID_MAX_LENGTH)).max(MAX_EXCLUDED_ACCOUNTS)
 }
 
 const relayConfigLoadShape = {
@@ -224,8 +227,8 @@ const agentPresetSchema = z.object({
 
 const preferencesSchema = z.object({
   payload: z.object({
-    agentAccounts: z.array(agentAccountSchema).optional(),
-    agentPresets: z.array(agentPresetSchema).optional()
+    agentAccounts: z.array(z.unknown()).nullish(),
+    agentPresets: z.array(z.unknown()).nullish()
   })
 })
 
@@ -236,13 +239,27 @@ export interface ParsedPreferences {
   }
 }
 
+/**
+ * Mantém apenas os itens que satisfazem o schema. Uma entrada corrompida em
+ * `agentAccounts`/`agentPresets` não pode invalidar o arquivo inteiro (isso
+ * zeraria o pool de contas e a blindagem do Maestro).
+ */
+function parseItems<T>(schema: z.ZodType<T>, items: unknown[] | null | undefined): T[] {
+  const valid: T[] = []
+  for (const item of items ?? []) {
+    const parsed = schema.safeParse(item)
+    if (parsed.success) valid.push(parsed.data)
+  }
+  return valid
+}
+
 export function parsePreferences(raw: unknown): ParsedPreferences | null {
   const parsed = preferencesSchema.safeParse(raw)
   if (!parsed.success) return null
   return {
     payload: {
-      agentAccounts: parsed.data.payload.agentAccounts ?? [],
-      agentPresets: parsed.data.payload.agentPresets ?? []
+      agentAccounts: parseItems(agentAccountSchema, parsed.data.payload.agentAccounts),
+      agentPresets: parseItems(agentPresetSchema, parsed.data.payload.agentPresets)
     }
   }
 }
@@ -271,51 +288,62 @@ export function parseMaestroPresetAccountId(raw: unknown): string | null {
   return prefs.payload.agentPresets.find((preset) => preset.name === 'Maestro')?.accountId ?? null
 }
 
-const maestriStatusSchema = z.object({
-  providers: z
-    .array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
-        state: z.string().optional(),
-        error: z.string().optional(),
-        lastSuccessAt: z.string().optional(),
-        plan: z.string().optional(),
-        meters: z
-          .array(
-            z.object({
-              id: z.string(),
-              windows: z
-                .array(
-                  z.object({
-                    id: z.string(),
-                    usedPercent: z.number().nullable().optional(),
-                    resetsAt: z.string().nullable().optional()
-                  })
-                )
-                .optional()
-            })
-          )
-          .optional()
-      })
-    )
-    .optional()
+const maestriStatusWindowSchema = z.object({
+  id: z.string(),
+  usedPercent: z.number().nullish(),
+  resetsAt: z.string().nullish()
 })
 
-export type MaestriStatus = z.infer<typeof maestriStatusSchema>
-export type MaestriStatusProvider = NonNullable<MaestriStatus['providers']>[number]
+const maestriStatusMeterSchema = z.object({
+  id: z.string(),
+  windows: z.array(maestriStatusWindowSchema).nullish()
+})
+
+const maestriStatusProviderSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  state: z.string().nullish(),
+  error: z.string().nullish(),
+  lastSuccessAt: z.string().nullish(),
+  plan: z.string().nullish(),
+  meters: z.array(maestriStatusMeterSchema).nullish()
+})
+
+const maestriStatusSchema = z.object({
+  providers: z.array(z.unknown()).nullish()
+})
+
+export type MaestriStatusProvider = z.infer<typeof maestriStatusProviderSchema>
+export interface MaestriStatus {
+  providers?: MaestriStatusProvider[]
+}
+
+function describeIssues(error: z.ZodError): string {
+  return error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`).join(' | ')
+}
 
 export function parseMaestriStatus(raw: unknown): MaestriStatus {
   const parsed = maestriStatusSchema.safeParse(raw)
-  if (parsed.success) return parsed.data
-  // Payload presente mas fora do schema: descarta e avisa (evita falha silenciosa de leitura de cotas).
-  if (typeof raw === 'object' && raw !== null) {
-    console.warn(
-      '[relay] Status do Maestri descartado por mismatch de schema:',
-      parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`).join(' | ')
-    )
+  if (!parsed.success) {
+    // Payload presente mas fora do schema: descarta e avisa (evita falha silenciosa de leitura de cotas).
+    if (typeof raw === 'object' && raw !== null) {
+      console.warn('[relay] Status do Maestri descartado por mismatch de schema:', describeIssues(parsed.error))
+    }
+    return {}
   }
-  return {}
+
+  // Providers são validados individualmente: um provider malformado não pode zerar as cotas dos demais.
+  const providers: MaestriStatusProvider[] = []
+  let discarded = 0
+  for (const item of parsed.data.providers ?? []) {
+    const provider = maestriStatusProviderSchema.safeParse(item)
+    if (provider.success) providers.push(provider.data)
+    else discarded++
+  }
+  if (discarded > 0) {
+    console.warn(`[relay] ${discarded} provider(s) do Maestri descartado(s) por mismatch de schema.`)
+  }
+  return providers.length > 0 ? { providers } : {}
 }
 
 const agyBucketSchema = z.object({
