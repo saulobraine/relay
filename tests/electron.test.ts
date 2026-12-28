@@ -5,6 +5,7 @@ it('inicializa o Electron e conecta o preload aos comandos do processo principal
   const handlers = new Map<string, (...args: unknown[]) => unknown>()
   const pollTerminals = vi.fn()
   const refreshCachedQuotas = vi.fn()
+  const refreshQuotasLive = vi.fn().mockResolvedValue(undefined)
   const swapTerminalToBest = vi.fn()
   const updateConfig = vi.fn().mockResolvedValue({ ...config, openAtLogin: false })
   const setLoginItemSettings = vi.fn()
@@ -12,17 +13,32 @@ it('inicializa o Electron e conecta o preload aos comandos do processo principal
   const checkForUpdates = vi.fn()
   const getSnapshot = vi.fn(() => snapshot())
   const win = {
-    on: vi.fn(), loadFile: vi.fn(), loadURL: vi.fn(), webContents: { send: vi.fn() }
+    on: vi.fn(),
+    loadFile: vi.fn(),
+    loadURL: vi.fn(),
+    webContents: { send: vi.fn() }
   }
   const tray = { setToolTip: vi.fn(), on: vi.fn(), setContextMenu: vi.fn() }
 
   vi.doMock('electron', () => ({
     app: {
-      requestSingleInstanceLock: () => true, whenReady: () => Promise.resolve(),
-      on: vi.fn(), isPackaged: true, setLoginItemSettings, getVersion: () => '0.1.0'
+      requestSingleInstanceLock: () => true,
+      whenReady: () => Promise.resolve(),
+      on: vi.fn(),
+      isPackaged: true,
+      setLoginItemSettings,
+      getVersion: () => '0.1.0'
     },
-    BrowserWindow: class { constructor() { return win } },
-    Tray: class { constructor() { return tray } },
+    BrowserWindow: class {
+      constructor() {
+        return win
+      }
+    },
+    Tray: class {
+      constructor() {
+        return tray
+      }
+    },
     Menu: { buildFromTemplate: vi.fn() },
     nativeImage: { createFromPath: () => ({ resize: vi.fn() }) },
     ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler) },
@@ -36,6 +52,7 @@ it('inicializa o Electron e conecta o preload aos comandos do processo principal
       getSnapshot = getSnapshot
       pollTerminals = pollTerminals
       refreshCachedQuotas = refreshCachedQuotas
+      refreshQuotasLive = refreshQuotasLive
       swapTerminalToBest = swapTerminalToBest
       updateConfig = updateConfig
       logEvent = vi.fn()
@@ -59,7 +76,7 @@ it('inicializa o Electron e conecta o preload aos comandos do processo principal
   expect(handlers.size).toBe(13)
   expect(await relayApi.getSnapshot()).toMatchObject({ config })
   await relayApi.refreshQuotas()
-  expect(refreshCachedQuotas).toHaveBeenCalledOnce()
+  expect(refreshQuotasLive).toHaveBeenCalledOnce()
   await relayApi.refreshTerminals()
   expect(pollTerminals).toHaveBeenNthCalledWith(2, false)
   await relayApi.swapTerminal('t', 'a')

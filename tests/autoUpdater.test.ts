@@ -1,8 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { EventEmitter } from 'node:events'
 import type { RelayScheduler } from '../src/main/engine/scheduler'
 
 const { mockAutoUpdater, flags, notificationShow } = vi.hoisted(() => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const { EventEmitter: EE } = require('node:events')
   const emitter = new EE()
   emitter.autoDownload = false
@@ -53,7 +53,11 @@ describe('autoUpdater', () => {
   })
 
   it('configura autoDownload e autoInstallOnAppQuit e nao checa updates em desenvolvimento', () => {
-    const scheduler = { logEvent: vi.fn(), setUpdateStatus: vi.fn(), getUpdateStatus: () => ({ state: 'idle' }) } as unknown as RelayScheduler
+    const scheduler = {
+      logEvent: vi.fn(),
+      setUpdateStatus: vi.fn(),
+      getUpdateStatus: () => ({ state: 'idle' })
+    } as unknown as RelayScheduler
     initAutoUpdater(scheduler)
 
     expect(mockAutoUpdater.autoDownload).toBe(true)
@@ -63,7 +67,11 @@ describe('autoUpdater', () => {
 
   it('checa updates se app.isPackaged for true', () => {
     flags.isPackaged = true
-    const scheduler = { logEvent: vi.fn(), setUpdateStatus: vi.fn(), getUpdateStatus: () => ({ state: 'idle' }) } as unknown as RelayScheduler
+    const scheduler = {
+      logEvent: vi.fn(),
+      setUpdateStatus: vi.fn(),
+      getUpdateStatus: () => ({ state: 'idle' })
+    } as unknown as RelayScheduler
     initAutoUpdater(scheduler)
 
     expect(mockAutoUpdater.checkForUpdatesAndNotify).toHaveBeenCalled()
@@ -73,7 +81,11 @@ describe('autoUpdater', () => {
   it('registra eventos, atualiza status e dispara notificacao nativa ao baixar update', () => {
     const logEvent = vi.fn()
     const setUpdateStatus = vi.fn()
-    const scheduler = { logEvent, setUpdateStatus, getUpdateStatus: () => ({ state: 'idle' }) } as unknown as RelayScheduler
+    const scheduler = {
+      logEvent,
+      setUpdateStatus,
+      getUpdateStatus: () => ({ state: 'idle' })
+    } as unknown as RelayScheduler
     initAutoUpdater(scheduler)
 
     mockAutoUpdater.emit('update-available', { version: '1.2.0' })

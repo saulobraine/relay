@@ -1,18 +1,32 @@
 import { describe, expect, it } from 'vitest'
 import { classifyAccount, computeAccountScore, pickBestAccount } from '../src/main/quota/scorer'
-import { detectTerminalHealth, extractRecentLines, isPromptReadyAfterRestart, readTerminalModel } from '../src/main/engine/terminalWatcher'
+import {
+  detectTerminalHealth,
+  extractRecentLines,
+  isPromptReadyAfterRestart,
+  readTerminalModel
+} from '../src/main/engine/terminalWatcher'
 import { account } from './fixtures'
 
 describe('cotas e roteamento', () => {
   it.each([
-    [100, 100, true, 'AUTH_ERROR'], [null, null, false, 'UNKNOWN'],
-    [100, 2, false, 'EXHAUSTED_WEEKLY'], [3, 100, false, 'COOLDOWN_5H'],
-    [12, 100, false, 'DRAINING'], [100, 5, false, 'DRAINING'], [13, 6, false, 'READY']
+    [100, 100, true, 'AUTH_ERROR'],
+    [null, null, false, 'UNKNOWN'],
+    [100, 2, false, 'EXHAUSTED_WEEKLY'],
+    [3, 100, false, 'COOLDOWN_5H'],
+    [12, 100, false, 'DRAINING'],
+    [100, 5, false, 'DRAINING'],
+    [13, 6, false, 'READY']
   ] as const)('classifica janela 5h=%s semanal=%s auth=%s como %s', (h, w, auth, state) => {
-    expect(classifyAccount({
-      gemini5hRemaining: h, geminiWeeklyRemaining: w, hasAuthError: auth,
-      min5hPercent: 12, minWeeklyPercent: 5
-    })).toBe(state)
+    expect(
+      classifyAccount({
+        gemini5hRemaining: h,
+        geminiWeeklyRemaining: w,
+        hasAuthError: auth,
+        min5hPercent: 12,
+        minWeeklyPercent: 5
+      })
+    ).toBe(state)
   })
 
   it('penaliza terminais ativos e desqualifica contas indisponíveis', () => {
@@ -23,10 +37,12 @@ describe('cotas e roteamento', () => {
 
   it('respeita exclusões, conta atual e política de reserva', () => {
     const accounts = [
-      account({ id: 'blocked', score: 100 }), account({ id: 'current', score: 99 }),
+      account({ id: 'blocked', score: 100 }),
+      account({ id: 'current', score: 99 }),
       account({ id: 'draining', state: 'DRAINING', score: 98 }),
       account({ id: 'busy', score: 90, activeTerminalCount: 3 }),
-      account({ id: 'idle', score: 75 }), account({ id: 'idle-low', score: 60 })
+      account({ id: 'idle', score: 75 }),
+      account({ id: 'idle-low', score: 60 })
     ]
     expect(pickBestAccount(accounts, ['BLOCKED'], 'CURRENT')?.id).toBe('busy')
     expect(pickBestAccount(accounts, ['BLOCKED'], 'CURRENT', 'least-loaded')?.id).toBe('idle')
@@ -36,8 +52,11 @@ describe('cotas e roteamento', () => {
 
 describe('inspeção do terminal', () => {
   it.each([
-    ['', 'STOPPED'], ['processando', 'ACTIVE'], ['>', 'IDLE'],
-    ['HTTP 429', 'RATE_LIMITED'], ['HTTP 429\nEligibility check failed', 'AUTH_ERROR'],
+    ['', 'STOPPED'],
+    ['processando', 'ACTIVE'],
+    ['>', 'IDLE'],
+    ['HTTP 429', 'RATE_LIMITED'],
+    ['HTTP 429\nEligibility check failed', 'AUTH_ERROR'],
     ['Error: RESOURCE_EXHAUSTED', 'RATE_LIMITED'],
     ['quota for 5h exhausted', 'RATE_LIMITED'],
     ['quota limit exceeded', 'RATE_LIMITED'],

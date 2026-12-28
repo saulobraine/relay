@@ -31,7 +31,10 @@ it('recupera os padrões quando os arquivos estão corrompidos', async () => {
 
 it('limita o histórico persistido a 150 eventos e permite limpá-lo', async () => {
   const events = Array.from({ length: 151 }, (_, index) => ({
-    id: String(index), timestamp: new Date(0).toISOString(), level: 'info' as const, message: 'evento'
+    id: String(index),
+    timestamp: new Date(0).toISOString(),
+    level: 'info' as const,
+    message: 'evento'
   }))
   await saveEvents(events)
   expect(await loadEvents()).toEqual(events.slice(0, 150))

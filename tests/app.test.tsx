@@ -12,10 +12,12 @@ afterEach(() => {
 it('carrega dados do Electron, navega, atualiza e libera inscrições ao sair', async () => {
   const unsubscribe = vi.fn()
   const relay = {
-    getSnapshot: vi.fn().mockResolvedValue(snapshot({
-      accounts: [account({ name: 'Conta de teste' })],
-      terminals: [terminal({ name: 'Terminal de teste' })]
-    })),
+    getSnapshot: vi.fn().mockResolvedValue(
+      snapshot({
+        accounts: [account({ name: 'Conta de teste' })],
+        terminals: [terminal({ name: 'Terminal de teste' })]
+      })
+    ),
     onSnapshot: vi.fn(() => unsubscribe),
     onWindowMaximized: vi.fn(() => unsubscribe),
     windowIsMaximized: vi.fn().mockResolvedValue(false),
@@ -39,9 +41,11 @@ it('carrega dados do Electron, navega, atualiza e libera inscrições ao sair', 
 it('renderiza feedback visual de atualização pronta e em download no cabeçalho', async () => {
   const installUpdate = vi.fn().mockResolvedValue(undefined)
   const relay = {
-    getSnapshot: vi.fn().mockResolvedValue(snapshot({
-      updateStatus: { state: 'downloaded', version: '0.2.0' }
-    })),
+    getSnapshot: vi.fn().mockResolvedValue(
+      snapshot({
+        updateStatus: { state: 'downloaded', version: '0.2.0' }
+      })
+    ),
     onSnapshot: vi.fn((cb) => {
       cb(snapshot({ updateStatus: { state: 'downloaded', version: '0.2.0' } }))
       return vi.fn()
@@ -61,9 +65,11 @@ it('renderiza feedback visual de atualização pronta e em download no cabeçalh
   cleanup()
 
   const relayDownloading = {
-    getSnapshot: vi.fn().mockResolvedValue(snapshot({
-      updateStatus: { state: 'downloading', version: '0.2.0' }
-    })),
+    getSnapshot: vi.fn().mockResolvedValue(
+      snapshot({
+        updateStatus: { state: 'downloading', version: '0.2.0' }
+      })
+    ),
     onSnapshot: vi.fn((cb) => {
       cb(snapshot({ updateStatus: { state: 'downloading', version: '0.2.0' } }))
       return vi.fn()
