@@ -118,10 +118,14 @@ export async function listLoadedFloors(ctx: MaestriContext): Promise<Set<string>
   const output = await runMaestri(ctx, ['floor', 'list'], 10000)
   const loaded = new Set<string>()
   for (const rawLine of output.split(/\r?\n/)) {
-    const match = /^"(.+?)"\s*—\s*(.+)$/.exec(rawLine.trim())
-    if (match && !match[2].split(/\s+·\s+/).includes('unloaded')) {
-      loaded.add(match[1].toLowerCase())
-    }
+    const line = rawLine.trim()
+    if (!line) continue
+    // Current CLI: `Ground - C:\\path  ·  active  ·  loaded`.
+    // Older builds used: `"Ground" — C:\\path · loaded`.
+    const match = /^"(.+?)"\s*—\s*(.+)$/.exec(line) ?? /^(.+?)\s+-\s+(.+)$/.exec(line)
+    if (!match) continue
+    const flags = match[2].split(/\s+·\s+/).slice(1).map((flag) => flag.trim().toLowerCase())
+    if (!flags.includes('unloaded')) loaded.add(match[1].toLowerCase())
   }
   return loaded
 }
