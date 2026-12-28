@@ -63,12 +63,13 @@ export async function listConnectedAgents(ctx: MaestriContext): Promise<Connecte
     if (!inConnectedAgents || !line.startsWith('- ')) continue
 
     const nameMatch = /name:\s*"([^"]+)"/.exec(line)
-    if (!nameMatch) continue
+    const name = nameMatch?.[1]
+    if (!name) continue
     const roleMatch = /role:\s*"([^"]+)"/.exec(line)
     const accountMatch = /account:\s*"([^"]+)"/.exec(line)
 
     agents.push({
-      name: nameMatch[1] ?? '',
+      name,
       role: roleMatch?.[1] ?? null,
       account: accountMatch?.[1] ?? null
     })

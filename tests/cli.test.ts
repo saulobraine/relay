@@ -6,6 +6,7 @@ import {
   listLoadedWorkspaces,
   replaceTerminalAccount
 } from '../src/main/maestri/cliBridge'
+import { getDefaultAgyCliPath, getDefaultMaestriCliPath } from '../src/main/maestri/workspaceReader'
 
 const { execFile } = vi.hoisted(() => ({ execFile: vi.fn() }))
 vi.mock('node:child_process', () => ({ execFile }))
@@ -129,4 +130,25 @@ it('passa o contexto e os argumentos de troca separadamente à CLI', async () =>
     expect.objectContaining({ timeout: 20000 }),
     expect.any(Function)
   )
+})
+
+it('respeita os overrides RELAY_MAESTRI_CLI e RELAY_AGY_CLI', async () => {
+  vi.stubEnv('RELAY_MAESTRI_CLI', 'C:/custom/maestri.exe')
+  vi.stubEnv('RELAY_AGY_CLI', 'C:/custom/agy.exe')
+  expect(getDefaultMaestriCliPath()).toBe('C:/custom/maestri.exe')
+  expect(getDefaultAgyCliPath()).toBe('C:/custom/agy.exe')
+
+  output('Connected agents:\n- name: "Worker", role: "Dev", account: "Alpha"')
+  await listConnectedAgents(ctx)
+  expect(execFile.mock.lastCall?.[0]).toBe('C:/custom/maestri.exe')
+
+  output(JSON.stringify({ command: { data: { groups: [] } } }))
+  await fetchLiveAccountUsage(acc, 0, 12, 5, 20)
+  expect(execFile.mock.lastCall?.[0]).toBe('C:/custom/agy.exe')
+  vi.unstubAllEnvs()
+})
+
+it('ignora agentes sem nome no output da CLI', async () => {
+  output('Connected agents:\n- role: "Dev"\n- name: ""\n- name: "Worker", role: "Dev"')
+  expect(await listConnectedAgents(ctx)).toEqual([{ name: 'Worker', role: 'Dev', account: null }])
 })
