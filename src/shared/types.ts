@@ -1,10 +1,4 @@
-export type AccountHealthState =
-  | 'READY'
-  | 'DRAINING'
-  | 'COOLDOWN_5H'
-  | 'EXHAUSTED_WEEKLY'
-  | 'AUTH_ERROR'
-  | 'UNKNOWN'
+export type AccountHealthState = 'READY' | 'DRAINING' | 'COOLDOWN_5H' | 'EXHAUSTED_WEEKLY' | 'AUTH_ERROR' | 'UNKNOWN'
 
 export type AccountPlan = 'FREE' | 'PRO' | 'PLUS' | 'UNKNOWN'
 
@@ -12,8 +6,8 @@ export type AppUpdateState = 'idle' | 'checking' | 'available' | 'downloading' |
 
 export interface AppUpdateStatus {
   state: AppUpdateState
-  version?: string
-  error?: string
+  version?: string | undefined
+  error?: string | undefined
 }
 
 export interface QuotaWindowSnapshot {
@@ -29,9 +23,12 @@ export interface AvailableAccountModel {
   label: string
 }
 
-export type AccountModelResult =
-  | { ok: true; models: AvailableAccountModel[] }
-  | { ok: false; message: string }
+export type AccountModelResult = { ok: true; models: AvailableAccountModel[] } | { ok: false; message: string }
+
+export interface SwapResult {
+  ok: boolean
+  message: string
+}
 
 export interface AccountStatus {
   id: string
@@ -83,10 +80,10 @@ export interface RelayEvent {
   timestamp: string
   level: 'info' | 'warn' | 'error' | 'success'
   message: string
-  workspaceName?: string
-  terminalName?: string
-  fromAccount?: string
-  toAccount?: string
+  workspaceName?: string | undefined
+  terminalName?: string | undefined
+  fromAccount?: string | undefined
+  toAccount?: string | undefined
 }
 
 export interface RelayConfig {
@@ -118,5 +115,5 @@ export interface RelaySnapshot {
   lastFailoverDurationMs: number | null
   terminalScanWarning: string | null
   currentMaestroPresetAccountId: string | null
-  updateStatus?: AppUpdateStatus
+  updateStatus?: AppUpdateStatus | undefined
 }

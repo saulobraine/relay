@@ -9,48 +9,10 @@ import {
   getMaestriRoot,
   type PersistedAccount
 } from '../maestri/workspaceReader'
+import { parseAccountPlan, parseAgyUsage, parseMaestriStatus, type MaestriStatusProvider } from '../validation'
 import { classifyAccount, computeAccountScore } from './scorer'
 
 const execFileAsync = promisify(execFile)
-
-interface UsageBucket {
-  id: string
-  window: 'weekly' | '5h'
-  remaining_fraction: number
-  reset_time: string
-}
-
-interface UsageGroup {
-  name: string
-  buckets: UsageBucket[]
-}
-
-interface AgyUsageOutput {
-  status?: string
-  command?: {
-    data?: {
-      groups?: UsageGroup[]
-    }
-  }
-}
-
-interface MaestriStatusFile {
-  providers?: Array<{
-    id: string
-    name: string
-    state: string
-    error?: string
-    lastSuccessAt?: string
-    meters?: Array<{
-      id: string
-      windows?: Array<{
-        id: string
-        usedPercent?: number
-        resetsAt?: string
-      }>
-    }>
-  }>
-}
 
 function normalizePercent(fraction: number | undefined | null): number | null {
   if (typeof fraction !== 'number' || Number.isNaN(fraction)) return null
@@ -69,45 +31,41 @@ export async function readCachedUsageStatus(
   minWeeklyPercent: number
 ): Promise<AccountStatus[]> {
   const statusPath = path.join(getMaestriRoot(), 'usage', 'providers', '.status.json')
-  let parsed: MaestriStatusFile | null = null
+  let parsedStatus: unknown
   try {
-    parsed = JSON.parse(await fs.readFile(statusPath, 'utf8')) as MaestriStatusFile
+    parsedStatus = JSON.parse(await fs.readFile(statusPath, 'utf8')) as unknown
   } catch {
-    parsed = null
+    parsedStatus = null
   }
+  const status = parseMaestriStatus(parsedStatus)
 
-  const providerMap = new Map<string, NonNullable<MaestriStatusFile['providers']>[number]>()
-  for (const p of parsed?.providers ?? []) {
-    providerMap.set(p.id.toLowerCase(), p)
+  const providerMap = new Map<string, MaestriStatusProvider>()
+  for (const provider of status.providers ?? []) {
+    providerMap.set(provider.id.toLowerCase(), provider)
   }
 
   return accounts.map((acc) => {
     const providerKey = `account-${acc.id.replace(/-/g, '').toLowerCase()}`
-    const p = providerMap.get(providerKey)
+    const provider = providerMap.get(providerKey)
     const activeCount = activeCountByAccountId.get(acc.id.toLowerCase()) ?? 0
 
-    const geminiMeter = p?.meters?.find((m) => m.id === 'Gemini Models')
-    const thirdPartyMeter = p?.meters?.find((m) => m.id === 'Claude and GPT models')
+    const geminiMeter = provider?.meters?.find((meter) => meter.id === 'Gemini Models')
+    const thirdPartyMeter = provider?.meters?.find((meter) => meter.id === 'Claude and GPT models')
 
     const g5h = geminiMeter?.windows?.find((w) => w.id === 'gemini-5h')
     const gWeekly = geminiMeter?.windows?.find((w) => w.id === 'gemini-weekly')
     const tp5h = thirdPartyMeter?.windows?.find((w) => w.id === '3p-5h')
     const tpWeekly = thirdPartyMeter?.windows?.find((w) => w.id === '3p-weekly')
 
-    const gemini5hRemaining =
-      g5h?.usedPercent != null ? Math.max(0, Math.round((100 - g5h.usedPercent) * 10) / 10) : null
-    const geminiWeeklyRemaining =
-      gWeekly?.usedPercent != null
-        ? Math.max(0, Math.round((100 - gWeekly.usedPercent) * 10) / 10)
-        : null
-    const thirdParty5hRemaining =
-      tp5h?.usedPercent != null ? Math.max(0, Math.round((100 - tp5h.usedPercent) * 10) / 10) : null
-    const thirdPartyWeeklyRemaining =
-      tpWeekly?.usedPercent != null
-        ? Math.max(0, Math.round((100 - tpWeekly.usedPercent) * 10) / 10)
-        : null
+    const remaining = (usedPercent: number | null | undefined): number | null =>
+      usedPercent !== null && usedPercent !== undefined ? Math.max(0, Math.round((100 - usedPercent) * 10) / 10) : null
 
-    const hasError = p?.state === 'failed' || Boolean(p?.error)
+    const gemini5hRemaining = remaining(g5h?.usedPercent)
+    const geminiWeeklyRemaining = remaining(gWeekly?.usedPercent)
+    const thirdParty5hRemaining = remaining(tp5h?.usedPercent)
+    const thirdPartyWeeklyRemaining = remaining(tpWeekly?.usedPercent)
+
+    const hasError = provider?.state === 'failed' || Boolean(provider?.error)
     const state = classifyAccount({
       gemini5hRemaining,
       geminiWeeklyRemaining,
@@ -125,9 +83,7 @@ export async function readCachedUsageStatus(
       })
     )
 
-    const explicitPlan = (p as any)?.plan
-      ? ((p as any).plan.toUpperCase() as AccountPlan)
-      : null
+    const explicitPlan = parseAccountPlan(provider?.plan)
     const plan: AccountPlan = explicitPlan ?? (hasGemini5h || hasActive3pWindow ? 'PRO' : 'FREE')
 
     return {
@@ -149,8 +105,8 @@ export async function readCachedUsageStatus(
       thirdParty5hRemaining,
       thirdPartyWeeklyRemaining,
       activeTerminalCount: activeCount,
-      lastCheckedAt: p?.lastSuccessAt ?? null,
-      error: p?.error ?? null
+      lastCheckedAt: provider?.lastSuccessAt ?? null,
+      error: provider?.error ?? null
     }
   })
 }
@@ -163,9 +119,9 @@ function buildAccountEnv(accountId: string): NodeJS.ProcessEnv {
     HOME: accountHome,
     SSH_CONNECTION: '127.0.0.1 0 127.0.0.1 0'
   }
-  delete env.JETSKI_OAUTH_TOKEN
-  delete env.AGY_ADC_AUTH
-  delete env.GEMINI_API_KEY
+  delete env['JETSKI_OAUTH_TOKEN']
+  delete env['AGY_ADC_AUTH']
+  delete env['GEMINI_API_KEY']
   return env
 }
 
@@ -184,6 +140,7 @@ export async function fetchAvailableAccountModels(acc: PersistedAccount): Promis
       const match = /^([a-z0-9][a-z0-9._-]*)\t([^\t]+)$/i.exec(line.trim())
       if (!match) continue
       const [, id, label] = match
+      if (!id || !label) continue
       models.set(id, { id, label })
     }
     if (models.size === 0) {
@@ -192,7 +149,11 @@ export async function fetchAvailableAccountModels(acc: PersistedAccount): Promis
     return { ok: true, models: [...models.values()] }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    if (/authentication required|verify your account|eligibility check failed|signin\/continue|not signed in|isn['’]t signed in|please sign in|sign[ -]in required/i.test(message)) {
+    if (
+      /authentication required|verify your account|eligibility check failed|signin\/continue|not signed in|isn['’]t signed in|please sign in|sign[ -]in required/i.test(
+        message
+      )
+    ) {
       return { ok: false, message: 'Autentique esta conta no Antigravity e tente novamente.' }
     }
     return { ok: false, message: 'Não foi possível consultar os modelos desta conta.' }
@@ -218,15 +179,19 @@ export async function fetchLiveAccountUsage(
       maxBuffer: 1024 * 1024
     })
 
-    const data = JSON.parse(stdout) as AgyUsageOutput
+    const parsed = JSON.parse(stdout) as unknown
+    const data = parseAgyUsage(parsed)
+    if (!data) {
+      throw new Error('Saída inválida da CLI do Antigravity (/usage).')
+    }
     const groups = data.command?.data?.groups ?? []
-    const geminiGroup = groups.find((g) => g.name === 'Gemini Models')
-    const tpGroup = groups.find((g) => g.name === 'Claude and GPT models')
+    const geminiGroup = groups.find((group) => group.name === 'Gemini Models')
+    const tpGroup = groups.find((group) => group.name === 'Claude and GPT models')
 
-    const g5h = geminiGroup?.buckets.find((b) => b.id === 'gemini-5h')
-    const gWeekly = geminiGroup?.buckets.find((b) => b.id === 'gemini-weekly')
-    const tp5h = tpGroup?.buckets.find((b) => b.id === '3p-5h')
-    const tpWeekly = tpGroup?.buckets.find((b) => b.id === '3p-weekly')
+    const g5h = geminiGroup?.buckets?.find((bucket) => bucket.id === 'gemini-5h')
+    const gWeekly = geminiGroup?.buckets?.find((bucket) => bucket.id === 'gemini-weekly')
+    const tp5h = tpGroup?.buckets?.find((bucket) => bucket.id === '3p-5h')
+    const tpWeekly = tpGroup?.buckets?.find((bucket) => bucket.id === '3p-weekly')
 
     // When 5h bucket is absent from Gemini Models, the 5h window hasn't been consumed yet (100% free)
     const geminiWeeklyRemaining = normalizePercent(gWeekly?.remaining_fraction)
@@ -236,25 +201,23 @@ export async function fetchLiveAccountUsage(
     const hasActive3pBucket = Boolean(
       tpGroup?.buckets &&
       tpGroup.buckets.length > 0 &&
-      tpGroup.buckets.some((b) => {
-        const hasValidReset = Boolean(b.reset_time && !b.reset_time.startsWith('1970-01-01'))
-        const hasUsedPercent = typeof (b as any).usedPercent === 'number' && (b as any).usedPercent > 0
+      tpGroup.buckets.some((bucket) => {
+        const hasValidReset = Boolean(bucket.reset_time && !bucket.reset_time.startsWith('1970-01-01'))
+        const hasUsedPercent = typeof bucket.usedPercent === 'number' && bucket.usedPercent > 0
         return hasValidReset || hasUsedPercent
       })
     )
 
     const proModelsRegex = /Gemini 4|Neon|Carbon|Argon|Orchestrator|5\.5/i
     const hasProModelDescription = Boolean(
-      groups.some((g) => {
-        const desc = (g as any).description ?? ''
-        const name = g.name ?? ''
+      groups.some((group) => {
+        const desc = group.description ?? ''
+        const name = group.name ?? ''
         return proModelsRegex.test(desc) || proModelsRegex.test(name)
       }) || proModelsRegex.test(stdout)
     )
 
-    const explicitLivePlan = ((data as any)?.plan || (data as any)?.command?.data?.plan)
-      ? (String((data as any).plan || (data as any).command?.data?.plan).toUpperCase() as AccountPlan)
-      : null
+    const explicitLivePlan = parseAccountPlan(data.plan ?? data.command?.data?.plan)
     const isPro = hasGemini5hBucket || hasActive3pBucket || hasProModelDescription
     const plan: AccountPlan = explicitLivePlan ?? (isPro ? 'PRO' : 'FREE')
 
@@ -290,8 +253,7 @@ export async function fetchLiveAccountUsage(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    const isAuthErr =
-      /Eligibility check failed|Verify your account|signin\/continue/i.test(message)
+    const isAuthErr = /Eligibility check failed|Verify your account|signin\/continue/i.test(message)
 
     return {
       id: acc.id,
