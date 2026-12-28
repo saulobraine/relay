@@ -7,7 +7,13 @@ import type {
   RelayEvent,
   RelaySnapshot
 } from '../../shared/types'
-import { checkTerminal, listConnectedAgents, listLoadedFloors, listLoadedWorkspaces, workspaceKey } from '../maestri/cliBridge'
+import {
+  checkTerminal,
+  listConnectedAgents,
+  listLoadedFloors,
+  listLoadedWorkspaces,
+  workspaceKey
+} from '../maestri/cliBridge'
 import { discoverMaestriPipe } from '../maestri/pipeDiscovery'
 import {
   readAntigravityAccounts,
@@ -22,6 +28,11 @@ import { pickBestAccount } from '../quota/scorer'
 import { executeTerminalFailover } from './failoverEngine'
 import { detectTerminalHealth, extractRecentLines, readTerminalModel } from './terminalWatcher'
 import { loadConfig, loadEvents, saveConfig, saveEvents } from '../store'
+import { relayConfigPatchSchema } from '../validation'
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
 function findScanTerminal(terminals: PersistedTerminalNode[]): PersistedTerminalNode | undefined {
   return terminals.find((t) => t.isManager && !t.isUnloaded) ?? terminals.find((t) => !t.isUnloaded)
@@ -104,11 +115,7 @@ export class RelayScheduler {
     }
   }
 
-  private async pushEvent(
-    level: RelayEvent['level'],
-    message: string,
-    extra?: Partial<RelayEvent>
-  ): Promise<void> {
+  private async pushEvent(level: RelayEvent['level'], message: string, extra?: Partial<RelayEvent>): Promise<void> {
     const ev: RelayEvent = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       timestamp: new Date().toISOString(),
@@ -123,11 +130,7 @@ export class RelayScheduler {
     return this.updateEvents(() => [])
   }
 
-  logEvent(
-    level: RelayEvent['level'],
-    message: string,
-    extra?: Partial<RelayEvent>
-  ): Promise<void> {
+  logEvent(level: RelayEvent['level'], message: string, extra?: Partial<RelayEvent>): Promise<void> {
     return this.pushEvent(level, message, extra)
   }
 
@@ -152,18 +155,36 @@ export class RelayScheduler {
     if (this.quotaTimer) clearInterval(this.quotaTimer)
     if (this.terminalTimer) clearInterval(this.terminalTimer)
 
-    this.quotaTimer = setInterval(() => {
-      // Maestri already writes quota snapshots. Reading them here avoids
-      // launching an Antigravity CLI process for every account on each tick.
-      if (!this.quotaRefresh) void this.refreshCachedQuotas()
-    }, Math.max(30, this.config.quotaPollIntervalSeconds) * 1000)
+    this.quotaTimer = setInterval(
+      () => {
+        // Maestri already writes quota snapshots. Reading them here avoids
+        // launching an Antigravity CLI process for every account on each tick.
+        if (!this.quotaRefresh) {
+          void this.refreshCachedQuotas().catch((error: unknown) => {
+            void this.pushEvent('warn', `Falha ao atualizar cotas em cache: ${errorMessage(error)}`)
+          })
+        }
+      },
+      Math.max(30, this.config.quotaPollIntervalSeconds) * 1000
+    )
 
-    this.terminalTimer = setInterval(() => {
-      void this.pollTerminals()
-    }, Math.max(10, this.config.terminalPollIntervalSeconds) * 1000)
+    this.terminalTimer = setInterval(
+      () => {
+        void this.pollTerminals().catch((error: unknown) => {
+          void this.pushEvent('warn', `Falha ao escanear terminais: ${errorMessage(error)}`)
+        })
+      },
+      Math.max(10, this.config.terminalPollIntervalSeconds) * 1000
+    )
   }
 
   async updateConfig(patch: Partial<RelayConfig>): Promise<RelayConfig> {
+    const parsedPatch = relayConfigPatchSchema.safeParse(patch)
+    if (!parsedPatch.success) {
+      await this.pushEvent('warn', 'Configuração inválida ignorada pelo Relay.')
+      return this.config
+    }
+    patch = parsedPatch.data
     const previousWorkspaceFilter = this.config.onlyActiveWorkspace
     if (
       patch.maestroDedicatedAccountId !== undefined &&
@@ -173,10 +194,7 @@ export class RelayScheduler {
         const ok = await setMaestroPresetAccountId(patch.maestroDedicatedAccountId)
         if (ok) {
           this.currentMaestroPresetAccountId = patch.maestroDedicatedAccountId
-          await this.pushEvent(
-            'info',
-            `Preset do Maestro atualizado para a conta: ${patch.maestroDedicatedAccountId}`
-          )
+          await this.pushEvent('info', `Preset do Maestro atualizado para a conta: ${patch.maestroDedicatedAccountId}`)
         } else {
           await this.pushEvent(
             'warn',
@@ -196,18 +214,6 @@ export class RelayScheduler {
     return this.config
   }
 
-  async refreshAll(liveQuotas = false): Promise<void> {
-    this.pipePath = await discoverMaestriPipe()
-    this.persistedAccounts = await readAntigravityAccounts()
-    this.currentMaestroPresetAccountId = await readMaestroPresetAccountId()
-    await this.pollTerminals(false)
-    if (liveQuotas) {
-      await this.refreshQuotasLive()
-    } else {
-      await this.refreshCachedQuotas()
-    }
-  }
-
   private getActiveCountByAccountId(): Map<string, number> {
     const map = new Map<string, number>()
     for (const t of this.terminals) {
@@ -220,9 +226,7 @@ export class RelayScheduler {
   }
 
   async refreshCachedQuotas(): Promise<void> {
-    if (this.persistedAccounts.length === 0) {
-      this.persistedAccounts = await readAntigravityAccounts()
-    }
+    this.persistedAccounts = await readAntigravityAccounts()
     this.currentMaestroPresetAccountId = await readMaestroPresetAccountId()
     this.accounts = await readCachedUsageStatus(
       this.persistedAccounts,
@@ -246,9 +250,10 @@ export class RelayScheduler {
   }
 
   private async collectLiveQuotas(): Promise<void> {
-    if (this.persistedAccounts.length === 0) {
-      this.persistedAccounts = await readAntigravityAccounts()
-    }
+    // Sempre relê o inventário persistido (mesma semântica de refreshCachedQuotas):
+    // contas criadas/removidas no Maestri entram no refresh ao vivo.
+    this.persistedAccounts = await readAntigravityAccounts()
+    this.currentMaestroPresetAccountId = await readMaestroPresetAccountId()
     this.accounts = await fetchAllLiveAccountUsages(
       this.persistedAccounts,
       this.getActiveCountByAccountId(),
@@ -264,10 +269,16 @@ export class RelayScheduler {
     await this.scanForWorkspaceScope(onlyActiveWorkspace)
     if (this.config.onlyActiveWorkspace !== onlyActiveWorkspace) return
 
-    if (evaluateFailover && this.config.autoFailover && this.pipePath && !this.evaluatingFailover) {
+    if (
+      evaluateFailover &&
+      (this.config.autoFailover || this.config.autoRebalance) &&
+      this.pipePath &&
+      !this.evaluatingFailover
+    ) {
       this.evaluatingFailover = true
       try {
-        await this.evaluateAutoFailover()
+        if (this.config.autoFailover) await this.evaluateAutoFailover()
+        if (this.config.autoRebalance) await this.evaluateAutoRebalance()
       } finally {
         this.evaluatingFailover = false
       }
@@ -296,13 +307,16 @@ export class RelayScheduler {
     const accountsById = new Map(this.persistedAccounts.map((a) => [a.id.toLowerCase(), a]))
 
     const activeWorkspace = workspaces.find((ws) => ws.isActive)
-    const catalogContexts = pipePath ? workspaces
-      .slice()
-      .sort((a, b) => Number(b.isActive) - Number(a.isActive))
-      .flatMap((ws) => {
-        const terminal = findScanTerminal(ws.terminals)
-        return terminal ? [{ pipePath, workspaceId: ws.id, terminalId: terminal.id }] : []
-      }) : []
+    const catalogContexts = pipePath
+      ? workspaces
+          .slice()
+          .sort((a, b) => Number(b.isActive) - Number(a.isActive))
+          .flatMap((ws) => {
+            const terminal = findScanTerminal(ws.terminals)
+            return terminal ? [{ pipePath, workspaceId: ws.id, terminalId: terminal.id }] : []
+          })
+      : []
+    const warnings: string[] = []
     let loadedWorkspaces: Set<string> | null = null
     if (!onlyActiveWorkspace) {
       // Use the focused canvas first, then an available local context if it is empty.
@@ -310,25 +324,27 @@ export class RelayScheduler {
         try {
           loadedWorkspaces = await listLoadedWorkspaces(ctx)
           break
-        } catch {
+        } catch (error) {
           // The candidate may belong to an unloaded workspace.
+          warnings.push(`Falha ao listar workspaces abertos: ${errorMessage(error)}`)
         }
       }
     }
 
     const catalogKeys = new Set(workspaces.map((ws) => workspaceKey(ws.name, ws.workingDirectory)))
-    const incompleteInventory = !onlyActiveWorkspace && (
-      !loadedWorkspaces || [...loadedWorkspaces].some((key) => !catalogKeys.has(key))
-    )
-    const warnings: string[] = []
+    const incompleteInventory =
+      !onlyActiveWorkspace && (!loadedWorkspaces || [...loadedWorkspaces].some((key) => !catalogKeys.has(key)))
     if (incompleteInventory) {
-      warnings.push(loadedWorkspaces
-        ? 'Há workspaces sem inventário disponível nesta instalação do Maestri.'
-        : 'Não foi possível obter a lista de workspaces abertos do Maestri.')
+      warnings.push(
+        loadedWorkspaces
+          ? 'Há workspaces sem inventário disponível nesta instalação do Maestri.'
+          : 'Não foi possível obter a lista de workspaces abertos do Maestri.'
+      )
     }
-    const visibleWorkspaces = workspaces.filter((ws) =>
-      ws === activeWorkspace || (!onlyActiveWorkspace &&
-        loadedWorkspaces?.has(workspaceKey(ws.name, ws.workingDirectory)))
+    const visibleWorkspaces = workspaces.filter(
+      (ws) =>
+        ws === activeWorkspace ||
+        (!onlyActiveWorkspace && loadedWorkspaces?.has(workspaceKey(ws.name, ws.workingDirectory)))
     )
     const nextTerminals: MonitoredTerminal[] = []
 
@@ -340,8 +356,8 @@ export class RelayScheduler {
       if (ws.floors.length && pipePath && floorContext) {
         try {
           loadedFloors = await listLoadedFloors({ pipePath, workspaceId: ws.id, terminalId: floorContext.id })
-        } catch {
-          warnings.push(`Não foi possível confirmar os andares abertos de ${ws.name}.`)
+        } catch (error) {
+          warnings.push(`Não foi possível confirmar os andares abertos de ${ws.name}: ${errorMessage(error)}`)
         }
       } else if (ws.floors.length) {
         warnings.push(`Não foi possível confirmar os andares abertos de ${ws.name}.`)
@@ -360,26 +376,28 @@ export class RelayScheduler {
           try {
             const agents = await listConnectedAgents(ctx)
             connected = new Map(agents.map((agent) => [agent.name.toLowerCase(), agent.account]))
-          } catch {
+          } catch (error) {
             // Keep the inventory visible even when live inspection fails.
+            warnings.push(`Falha ao inspecionar agentes de ${ws.name}: ${errorMessage(error)}`)
           }
         }
 
         // The CLI can only inspect peers, so the Maestro needs a different
         // terminal as the caller when it is the source of the scan.
-        const managerPeer = manager && canvas.terminals.find((t) =>
-          t.id !== manager.id && !t.isUnloaded && connected.has(t.name.toLowerCase())
-        )
+        const managerPeer =
+          manager &&
+          canvas.terminals.find((t) => t.id !== manager.id && !t.isUnloaded && connected.has(t.name.toLowerCase()))
         const managerContext = ctx && managerPeer ? { ...ctx, terminalId: managerPeer.id } : null
 
         for (const t of canvas.terminals) {
           const terminalKey = t.name.toLowerCase()
           const isReachable = Boolean(ctx && t.id !== source?.id && !t.isUnloaded && connected.has(terminalKey))
-          const liveAccountName = isReachable ? connected.get(terminalKey) ?? null : null
+          const liveAccountName = isReachable ? (connected.get(terminalKey) ?? null) : null
           const savedAccount = t.accountId ? accountsById.get(t.accountId.toLowerCase()) : undefined
-          const liveAccount = t.agentType === 'antigravity_cli' && liveAccountName
-            ? accountsByName.get(liveAccountName.toLowerCase())
-            : undefined
+          const liveAccount =
+            t.agentType === 'antigravity_cli' && liveAccountName
+              ? accountsByName.get(liveAccountName.toLowerCase())
+              : undefined
           const isStopped = t.isUnloaded || (t.isManager && t.status === 'stopped')
           let health: MonitoredTerminal['health'] = isStopped ? 'STOPPED' : 'UNKNOWN'
           let currentModel: MonitoredTerminal['currentModel'] = null
@@ -395,8 +413,9 @@ export class RelayScheduler {
               health = detectTerminalHealth(buffer)
               currentModel = readTerminalModel(buffer, t.agentType)
               lastSnippet = extractRecentLines(buffer, 25)
-            } catch {
+            } catch (error) {
               // Keep the state inferred from the saved inventory.
+              warnings.push(`Falha ao ler o terminal ${t.name}: ${errorMessage(error)}`)
             }
           }
 
@@ -425,7 +444,8 @@ export class RelayScheduler {
 
     this.pipePath = pipePath
     this.terminals = nextTerminals
-    this.terminalScanWarning = warnings.length ? warnings.join(' ') : null
+    const uniqueWarnings = [...new Set(warnings)].slice(0, 5)
+    this.terminalScanWarning = uniqueWarnings.length > 0 ? uniqueWarnings.join(' ') : null
     this.emit()
   }
   private async evaluateAutoFailover(): Promise<void> {
@@ -438,9 +458,7 @@ export class RelayScheduler {
       if (this.swapLocks.has(terminal.id)) continue
       if (terminal.health === 'STOPPED') continue
 
-      const currentAcc = terminal.accountId
-        ? accountMap.get(terminal.accountId.toLowerCase())
-        : undefined
+      const currentAcc = terminal.accountId ? accountMap.get(terminal.accountId.toLowerCase()) : undefined
 
       const quotaCritical =
         currentAcc &&
@@ -449,8 +467,7 @@ export class RelayScheduler {
           currentAcc.state === 'AUTH_ERROR' ||
           currentAcc.state === 'DRAINING')
 
-      const terminalBlocked =
-        terminal.health === 'RATE_LIMITED' || terminal.health === 'AUTH_ERROR'
+      const terminalBlocked = terminal.health === 'RATE_LIMITED' || terminal.health === 'AUTH_ERROR'
 
       if (!quotaCritical && !terminalBlocked) continue
       // Wait for idle/blocked state before interrupting an active turn unless already rate-limited
@@ -460,10 +477,34 @@ export class RelayScheduler {
     }
   }
 
-  async swapTerminalToBest(
-    terminalId: string,
-    explicitAccountId?: string
-  ): Promise<{ ok: boolean; message: string }> {
+  private async evaluateAutoRebalance(): Promise<void> {
+    if (!this.pipePath) return
+
+    const accountMap = new Map(this.accounts.map((account) => [account.id.toLowerCase(), account]))
+    const excludedSet = new Set(this.config.excludedAccountIds.map((id) => id.toLowerCase()))
+    const reservedAccountId = this.config.maestroDedicatedAccountId ?? this.currentMaestroPresetAccountId
+    if (this.config.excludeMaestroFromPool && reservedAccountId) {
+      excludedSet.add(reservedAccountId.toLowerCase())
+    }
+    const excluded = Array.from(excludedSet)
+
+    for (const terminal of this.terminals) {
+      if (!terminal.canSwapAccount || terminal.health !== 'IDLE') continue
+      if (this.swapLocks.has(terminal.id)) continue
+      const current = terminal.accountId ? accountMap.get(terminal.accountId.toLowerCase()) : undefined
+      if (!current || current.state !== 'READY') continue
+      if (current.activeTerminalCount <= 1) continue
+
+      const candidate = pickBestAccount(this.accounts, excluded, terminal.accountId, this.config.fallbackRoutingPolicy)
+      if (!candidate) continue
+      if (candidate.activeTerminalCount >= current.activeTerminalCount) continue
+      if (candidate.score < current.score + 15) continue
+
+      await this.swapTerminalToBest(terminal.id)
+    }
+  }
+
+  async swapTerminalToBest(terminalId: string, explicitAccountId?: string): Promise<{ ok: boolean; message: string }> {
     if (!this.pipePath) {
       return { ok: false, message: 'Maestri pipe não encontrado.' }
     }
@@ -481,10 +522,24 @@ export class RelayScheduler {
       return { ok: false, message: 'Troca já está em andamento para este terminal.' }
     }
 
+    const reservedAccountId = this.config.maestroDedicatedAccountId ?? this.currentMaestroPresetAccountId
+    if (
+      explicitAccountId &&
+      reservedAccountId &&
+      this.config.excludeMaestroFromPool &&
+      explicitAccountId.toLowerCase() === reservedAccountId.toLowerCase()
+    ) {
+      // Defesa em profundidade: a blindagem do Maestro não é só de UI.
+      const msg = `A conta "${explicitAccountId}" está blindada para o Maestro e não pode receber trocas manuais.`
+      await this.pushEvent('warn', msg, {
+        workspaceName: terminal.workspaceName,
+        terminalName: terminal.name
+      })
+      return { ok: false, message: msg }
+    }
+
     this.swapLocks.add(terminalId)
-    this.terminals = this.terminals.map((t) =>
-      t.id === terminalId ? { ...t, isSwapping: true } : t
-    )
+    this.terminals = this.terminals.map((t) => (t.id === terminalId ? { ...t, isSwapping: true } : t))
     this.emit()
 
     try {
@@ -498,7 +553,7 @@ export class RelayScheduler {
       const effectiveExcluded = Array.from(excludedSet)
 
       const target = explicitAccountId
-        ? this.accounts.find((a) => a.id === explicitAccountId) ?? null
+        ? (this.accounts.find((a) => a.id === explicitAccountId) ?? null)
         : pickBestAccount(this.accounts, effectiveExcluded, terminal.accountId, this.config.fallbackRoutingPolicy)
 
       if (!target) {
@@ -541,9 +596,7 @@ export class RelayScheduler {
       return { ok: false, message: errMsg }
     } finally {
       this.swapLocks.delete(terminalId)
-      this.terminals = this.terminals.map((t) =>
-        t.id === terminalId ? { ...t, isSwapping: false } : t
-      )
+      this.terminals = this.terminals.map((t) => (t.id === terminalId ? { ...t, isSwapping: false } : t))
       this.emit()
     }
   }

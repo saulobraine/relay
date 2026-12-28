@@ -1,0 +1,9 @@
+node_modules
+out
+dist
+build
+resources
+public
+package-lock.json
+release.config.cjs
+*.md

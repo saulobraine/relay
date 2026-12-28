@@ -1,10 +1,5 @@
 import type { AccountStatus, MonitoredTerminal } from '../../shared/types'
-import {
-  askTerminal,
-  checkTerminal,
-  replaceTerminalAccount,
-  type MaestriContext
-} from '../maestri/cliBridge'
+import { askTerminal, checkTerminal, replaceTerminalAccount, type MaestriContext } from '../maestri/cliBridge'
 import { extractRecentLines, isPromptReadyAfterRestart } from './terminalWatcher'
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -18,11 +13,7 @@ export interface FailoverResult {
   error?: string
 }
 
-async function waitForPromptReady(
-  ctx: MaestriContext,
-  terminalName: string,
-  maxWaitMs = 18000
-): Promise<boolean> {
+async function waitForPromptReady(ctx: MaestriContext, terminalName: string, maxWaitMs = 18000): Promise<boolean> {
   const startedAt = Date.now()
   while (Date.now() - startedAt < maxWaitMs) {
     await sleep(1500)
@@ -129,12 +120,7 @@ export async function executeTerminalFailover(params: {
   }
 
   try {
-    const prompt = buildHandoffPrompt(
-      terminal.accountName,
-      targetAccount.name,
-      priorSnippet,
-      true
-    )
+    const prompt = buildHandoffPrompt(terminal.accountName, targetAccount.name, priorSnippet, true)
     await askTerminal(ctx, terminal.name, prompt, 25000)
     return {
       ok: true,

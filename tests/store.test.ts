@@ -31,10 +31,29 @@ it('recupera os padrões quando os arquivos estão corrompidos', async () => {
 
 it('limita o histórico persistido a 150 eventos e permite limpá-lo', async () => {
   const events = Array.from({ length: 151 }, (_, index) => ({
-    id: String(index), timestamp: new Date(0).toISOString(), level: 'info' as const, message: 'evento'
+    id: String(index),
+    timestamp: new Date(0).toISOString(),
+    level: 'info' as const,
+    message: 'evento'
   }))
   await saveEvents(events)
   expect(await loadEvents()).toEqual(events.slice(0, 150))
   await saveEvents([])
   expect(JSON.parse(await readFile(join(dir, 'relay-events.json'), 'utf8'))).toEqual([])
+})
+
+it('persiste sem lançar quando a configuração tem campos inválidos', async () => {
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const config = await loadConfig()
+  await expect(
+    saveConfig({ ...config, autoFailover: false, quotaTimeoutSeconds: 9999, min5hPercent: 'x' as unknown as number })
+  ).resolves.toBeUndefined()
+  expect(warn).toHaveBeenCalled()
+  expect(warn.mock.calls[0]?.[0]).toContain('Configuração com campos inválidos ao persistir')
+  expect(await loadConfig()).toMatchObject({
+    autoFailover: false,
+    quotaTimeoutSeconds: 20,
+    min5hPercent: 12
+  })
+  warn.mockRestore()
 })
