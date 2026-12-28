@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import App from '../src/renderer/src/App'
 import { AccountsGrid } from '../src/renderer/src/components/AccountsGrid'
 import { WorkspacesPanel } from '../src/renderer/src/components/WorkspacesPanel'
 import { LogsAndSettings } from '../src/renderer/src/components/LogsAndSettings'
 import { AccountModelsButton } from '../src/renderer/src/components/AccountModelsButton'
-import { account, config, terminal } from './fixtures'
+import { account, config, snapshot, terminal } from './fixtures'
 
 afterEach(() => {
   cleanup()
@@ -158,4 +159,66 @@ it('permite verificar atualizações na seção de configurações', () => {
   const checkBtn = screen.getByRole('button', { name: 'Verificar atualizações' })
   fireEvent.click(checkBtn)
   expect(checkForUpdates).toHaveBeenCalledOnce()
+})
+
+it('blinda a conta reservada do Maestro com badge na tabela e botão desabilitado no grid', () => {
+  const accounts = [
+    account({ id: 'maestro-1', name: 'Conta Maestro' }),
+    account({ id: 'worker-1', name: 'Conta Worker' })
+  ]
+
+  const { container: table } = render(
+    <AccountsGrid
+      viewMode="table"
+      accounts={accounts}
+      excludedAccountIds={[]}
+      currentMaestroPresetAccountId="maestro-1"
+      excludeMaestroFromPool
+      onToggleExclude={vi.fn()}
+    />
+  )
+  const badges = [...table.querySelectorAll('.badge-maestro-inline')].map((el) => el.textContent)
+  expect(badges).toContain('Reservada')
+  // somente a conta não reservada permanece pausável
+  expect(screen.getAllByRole('button', { name: 'Pausar do Pool' })).toHaveLength(1)
+
+  cleanup()
+
+  render(
+    <AccountsGrid
+      viewMode="grid"
+      accounts={accounts}
+      excludedAccountIds={[]}
+      currentMaestroPresetAccountId="maestro-1"
+      excludeMaestroFromPool
+      onToggleExclude={vi.fn()}
+    />
+  )
+  const locked = screen.getByRole('button', { name: 'Reservada Maestro' })
+  expect((locked as HTMLButtonElement).disabled).toBe(true)
+  expect(locked.getAttribute('title')).toContain('blindada para o Maestro')
+  expect(screen.getAllByRole('button', { name: 'Pausar do Pool' })).toHaveLength(1)
+})
+
+it('mostra o resultado da troca manual de conta no footer (role=status)', async () => {
+  const relay = {
+    getSnapshot: vi.fn().mockResolvedValue(
+      snapshot({
+        accounts: [account({ id: 'a', name: 'Alpha' }), account({ id: 'b', name: 'Beta' })],
+        terminals: [terminal({ id: 't1', name: 'Worker 1' })]
+      })
+    ),
+    onSnapshot: vi.fn(() => vi.fn()),
+    onWindowMaximized: vi.fn(() => vi.fn()),
+    windowIsMaximized: vi.fn().mockResolvedValue(false),
+    swapTerminal: vi.fn().mockResolvedValue({ ok: true, message: 'Troca manual concluída para Beta.' })
+  }
+  vi.stubGlobal('relay', relay)
+  render(<App />)
+  expect(await screen.findByText('Alpha')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /^>_ Terminais/ }))
+  expect(await screen.findByText('Worker 1')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Trocar conta' }))
+  expect(await screen.findByRole('status')).toHaveProperty('textContent', 'Troca manual concluída para Beta.')
+  expect(relay.swapTerminal).toHaveBeenCalledWith('t1', undefined)
 })
