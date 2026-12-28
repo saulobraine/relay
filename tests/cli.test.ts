@@ -64,7 +64,7 @@ it('extrai modelos por conta, ignora ruído e distingue falha de autenticação'
 it('interpreta agentes, workspaces e andares sem incluir portais ou ambientes descarregados', async () => {
   output('Connected agents:\n- name: "Worker", role: "Dev", account: "Alpha"\nConnected portals:\n- name: "QA"')
   output('"Relay" — G:\\Projetos\\Relay\\ · active\n"Outros" — G:\\Outros · unloaded')
-  output('"QA" — aberto\n"Dev" — fechado · unloaded')
+  output('Floors in "Relay":\n  QA - C:\\QA  ·  active  ·  loaded\n  Dev - C:\\Dev  ·  unloaded')
   expect(await listConnectedAgents(ctx)).toEqual([{ name: 'Worker', role: 'Dev', account: 'Alpha' }])
   expect(await listLoadedWorkspaces(ctx)).toEqual(new Set(['relay\ng:/projetos/relay']))
   expect(await listLoadedFloors(ctx)).toEqual(new Set(['qa']))
