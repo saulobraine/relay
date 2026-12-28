@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import App from '../src/renderer/src/App'
 import { AccountsGrid } from '../src/renderer/src/components/AccountsGrid'
 import { WorkspacesPanel } from '../src/renderer/src/components/WorkspacesPanel'
 import { LogsAndSettings } from '../src/renderer/src/components/LogsAndSettings'
 import { AccountModelsButton } from '../src/renderer/src/components/AccountModelsButton'
-import { account, config, terminal } from './fixtures'
+import { account, config, snapshot, terminal } from './fixtures'
 
 afterEach(() => {
   cleanup()
@@ -14,26 +15,48 @@ afterEach(() => {
 
 it('ordena contas numericamente nos dois sentidos, mantendo cotas desconhecidas no fim', () => {
   const toggle = vi.fn()
-  const { container } = render(<AccountsGrid viewMode="table" excludedAccountIds={[]} onToggleExclude={toggle}
-    accounts={[account({ id: 'a', name: 'Alpha', gemini5hRemaining: 100 }),
-      account({ id: 'b', name: 'Beta', gemini5hRemaining: 9 }),
-      account({ id: 'c', name: 'Gama', gemini5hRemaining: null })]} />)
+  const { container } = render(
+    <AccountsGrid
+      viewMode="table"
+      excludedAccountIds={[]}
+      onToggleExclude={toggle}
+      accounts={[
+        account({ id: 'a', name: 'Alpha', gemini5hRemaining: 100 }),
+        account({ id: 'b', name: 'Beta', gemini5hRemaining: 9 }),
+        account({ id: 'c', name: 'Gama', gemini5hRemaining: null })
+      ]}
+    />
+  )
   const names = () => [...container.querySelectorAll('tbody tr .table-acc-name')].map((row) => row.textContent)
   const header = screen.getByRole('button', { name: 'Janela 5h' })
   fireEvent.click(header)
   expect(names()).toEqual(['Beta', 'Alpha', 'Gama'])
   fireEvent.click(header)
   expect(names()).toEqual(['Alpha', 'Beta', 'Gama'])
-  fireEvent.click(screen.getAllByRole('button', { name: 'Pausar do Pool' })[0])
+  const pauseButtons = screen.getAllByRole('button', { name: 'Pausar do Pool' })
+  const firstPause = pauseButtons[0]
+  if (!firstPause) throw new Error('Botão de pausa não encontrado')
+  fireEvent.click(firstPause)
   expect(toggle).toHaveBeenCalledWith('a')
 })
 
 it('ordena antes de paginar e filtra terminais por workspace', () => {
-  const terminals = Array.from({ length: 20 }, (_, i) => terminal({
-    id: String(i), name: 'Agente ' + (20 - i), workspaceName: i < 5 ? 'A' : 'B'
-  }))
-  const { container } = render(<WorkspacesPanel terminals={terminals} accounts={[]}
-    lastFailoverDurationMs={null} scanWarning={null} onSwap={vi.fn()} />)
+  const terminals = Array.from({ length: 20 }, (_, i) =>
+    terminal({
+      id: String(i),
+      name: 'Agente ' + (20 - i),
+      workspaceName: i < 5 ? 'A' : 'B'
+    })
+  )
+  const { container } = render(
+    <WorkspacesPanel
+      terminals={terminals}
+      accounts={[]}
+      lastFailoverDurationMs={null}
+      scanWarning={null}
+      onSwap={vi.fn()}
+    />
+  )
   fireEvent.click(screen.getByRole('button', { name: 'Terminal / Nó' }))
   expect(container.querySelector('tbody .table-acc-name')?.textContent).toBe('Agente 1')
   fireEvent.change(screen.getByLabelText('Filtrar por workspace'), { target: { value: 'A' } })
@@ -43,13 +66,21 @@ it('ordena antes de paginar e filtra terminais por workspace', () => {
 
 it('ordena logs por data, filtra e exige confirmação para limpar', () => {
   const clear = vi.fn().mockResolvedValue(undefined)
-  render(<LogsAndSettings config={config} onClearLogs={clear} onUpdateConfig={vi.fn()} events={[
-    { id: 'a', timestamp: '2026-01-01T10:00:00Z', level: 'info', message: 'Antigo' },
-    { id: 'b', timestamp: '2026-01-01T12:00:00Z', level: 'error', message: 'Recente' }
-  ]} />)
+  render(
+    <LogsAndSettings
+      config={config}
+      onClearLogs={clear}
+      onUpdateConfig={vi.fn()}
+      events={[
+        { id: 'a', timestamp: '2026-01-01T10:00:00Z', level: 'info', message: 'Antigo' },
+        { id: 'b', timestamp: '2026-01-01T12:00:00Z', level: 'error', message: 'Recente' }
+      ]}
+    />
+  )
   const logs = within(screen.getByRole('region', { name: 'Histórico de eventos' }))
-  expect(logs.getByText('Recente').compareDocumentPosition(logs.getByText('Antigo')))
-    .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(logs.getByText('Recente').compareDocumentPosition(logs.getByText('Antigo'))).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING
+  )
   fireEvent.click(screen.getByRole('button', { name: 'Erros (1)' }))
   expect(logs.queryByText('Antigo')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Limpar' }))
@@ -65,12 +96,16 @@ it('envia mudanças de timeout, limite e política para a configuração', () =>
   fireEvent.change(screen.getByRole('slider', { name: /Limite da janela/ }), { target: { value: '18' } })
   fireEvent.change(screen.getByLabelText(/Política de Roteamento/), { target: { value: 'least-loaded' } })
   expect(update.mock.calls).toEqual([
-    [{ quotaTimeoutSeconds: 40 }], [{ min5hPercent: 18 }], [{ fallbackRoutingPolicy: 'least-loaded' }]
+    [{ quotaTimeoutSeconds: 40 }],
+    [{ min5hPercent: 18 }],
+    [{ fallbackRoutingPolicy: 'least-loaded' }]
   ])
 })
 
 it('consulta o catálogo da conta selecionada e mostra o resultado da integração', async () => {
-  const getAccountModels = vi.fn().mockResolvedValue({ ok: true, models: [{ id: 'model-1', label: 'Modelo da conta' }] })
+  const getAccountModels = vi
+    .fn()
+    .mockResolvedValue({ ok: true, models: [{ id: 'model-1', label: 'Modelo da conta' }] })
   vi.stubGlobal('relay', { getAccountModels })
   render(<AccountModelsButton accountId="a" accountName="Alpha" />)
   const dialog = document.querySelector('dialog')!
@@ -126,4 +161,64 @@ it('permite verificar atualizações na seção de configurações', () => {
   expect(checkForUpdates).toHaveBeenCalledOnce()
 })
 
+it('blinda a conta reservada do Maestro com badge na tabela e botão desabilitado no grid', () => {
+  const accounts = [
+    account({ id: 'maestro-1', name: 'Conta Maestro' }),
+    account({ id: 'worker-1', name: 'Conta Worker' })
+  ]
 
+  const { container: table } = render(
+    <AccountsGrid
+      viewMode="table"
+      accounts={accounts}
+      excludedAccountIds={[]}
+      currentMaestroPresetAccountId="maestro-1"
+      excludeMaestroFromPool
+      onToggleExclude={vi.fn()}
+    />
+  )
+  const badges = [...table.querySelectorAll('.badge-maestro-inline')].map((el) => el.textContent)
+  expect(badges).toContain('Reservada')
+  // somente a conta não reservada permanece pausável
+  expect(screen.getAllByRole('button', { name: 'Pausar do Pool' })).toHaveLength(1)
+
+  cleanup()
+
+  render(
+    <AccountsGrid
+      viewMode="grid"
+      accounts={accounts}
+      excludedAccountIds={[]}
+      currentMaestroPresetAccountId="maestro-1"
+      excludeMaestroFromPool
+      onToggleExclude={vi.fn()}
+    />
+  )
+  const locked = screen.getByRole('button', { name: 'Reservada Maestro' })
+  expect((locked as HTMLButtonElement).disabled).toBe(true)
+  expect(locked.getAttribute('title')).toContain('blindada para o Maestro')
+  expect(screen.getAllByRole('button', { name: 'Pausar do Pool' })).toHaveLength(1)
+})
+
+it('mostra o resultado da troca manual de conta no footer (role=status)', async () => {
+  const relay = {
+    getSnapshot: vi.fn().mockResolvedValue(
+      snapshot({
+        accounts: [account({ id: 'a', name: 'Alpha' }), account({ id: 'b', name: 'Beta' })],
+        terminals: [terminal({ id: 't1', name: 'Worker 1' })]
+      })
+    ),
+    onSnapshot: vi.fn(() => vi.fn()),
+    onWindowMaximized: vi.fn(() => vi.fn()),
+    windowIsMaximized: vi.fn().mockResolvedValue(false),
+    swapTerminal: vi.fn().mockResolvedValue({ ok: true, message: 'Troca manual concluída para Beta.' })
+  }
+  vi.stubGlobal('relay', relay)
+  render(<App />)
+  expect(await screen.findByText('Alpha')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /^>_ Terminais/ }))
+  expect(await screen.findByText('Worker 1')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Trocar conta' }))
+  expect(await screen.findByRole('status')).toHaveProperty('textContent', 'Troca manual concluída para Beta.')
+  expect(relay.swapTerminal).toHaveBeenCalledWith('t1', undefined)
+})

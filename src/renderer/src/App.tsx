@@ -1,23 +1,11 @@
 import { useEffect, useState } from 'react'
 import { useChoice } from './usePreference'
-import {
-  Zap,
-  Terminal,
-  Settings,
-  RotateCw,
-  LayoutGrid,
-  Menu,
-  Minus,
-  Square,
-  Copy,
-  X
-} from 'lucide-react'
+import { Zap, Settings, RotateCw, LayoutGrid, Menu, Minus, Square, Copy, X } from 'lucide-react'
 import type { RelayConfig, RelaySnapshot } from '@shared/types'
 import { AccountsGrid } from './components/AccountsGrid'
 import { WorkspacesPanel } from './components/WorkspacesPanel'
 import { LogsAndSettings } from './components/LogsAndSettings'
 import { RelayLogo } from './components/RelayLogo'
-import { MOCK_SNAPSHOT } from './mocks/mockSnapshot'
 
 type Tab = 'accounts' | 'terminals' | 'settings'
 type Filter = 'todos' | 'ready' | 'cooldown' | 'erros'
@@ -31,10 +19,14 @@ export default function App() {
   const [isMaximized, setIsMaximized] = useState(false)
   const [refreshAction, setRefreshAction] = useState<RefreshAction | null>(null)
   const [refreshMessage, setRefreshMessage] = useState('')
+  const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.relay) {
-      void window.relay.getSnapshot().then(setSnapshot)
+      void window.relay
+        .getSnapshot()
+        .then(setSnapshot)
+        .catch(() => setLoadError('Não foi possível carregar o estado do Relay (falha na ponte IPC).'))
       void window.relay.windowIsMaximized().then(setIsMaximized)
       const unsubSnap = window.relay.onSnapshot(setSnapshot)
       const unsubMax = window.relay.onWindowMaximized(setIsMaximized)
@@ -42,9 +34,12 @@ export default function App() {
         unsubSnap()
         unsubMax()
       }
+    } else if (import.meta.env.DEV) {
+      // Browser preview / portal QA mode (development only).
+      void import('./mocks/mockSnapshot').then(({ MOCK_SNAPSHOT }) => setSnapshot(MOCK_SNAPSHOT))
     } else {
-      // In browser preview / portal QA mode, load high-fidelity snapshot matching design
-      setSnapshot(MOCK_SNAPSHOT)
+      // Fora do Electron e fora de dev não existe fonte de dados: falha explícita em vez de loading eterno.
+      setLoadError('A ponte com o processo principal do Relay não está disponível.')
     }
   }, [])
 
@@ -52,9 +47,7 @@ export default function App() {
     if (!snapshot) return
     const current = snapshot.config.excludedAccountIds
     const exists = current.some((id) => id.toLowerCase() === accountId.toLowerCase())
-    const next = exists
-      ? current.filter((id) => id.toLowerCase() !== accountId.toLowerCase())
-      : [...current, accountId]
+    const next = exists ? current.filter((id) => id.toLowerCase() !== accountId.toLowerCase()) : [...current, accountId]
 
     if (typeof window !== 'undefined' && window.relay) {
       await window.relay.updateConfig({ excludedAccountIds: next })
@@ -67,20 +60,24 @@ export default function App() {
   }
 
   const handleSwap = async (terminalId: string, explicitAccountId?: string) => {
-    if (typeof window !== 'undefined' && window.relay) {
-      await window.relay.swapTerminal(terminalId, explicitAccountId)
+    const relay = window.relay
+    if (relay) {
+      try {
+        const result = await relay.swapTerminal(terminalId, explicitAccountId)
+        setRefreshMessage(result.message)
+        setSnapshot(await relay.getSnapshot())
+      } catch {
+        setRefreshMessage('Falha ao solicitar a troca de conta.')
+      }
     } else if (snapshot) {
       const targetAcc =
-        snapshot.accounts.find((a) => a.id === explicitAccountId) ??
-        snapshot.accounts.find((a) => a.state === 'READY')
+        snapshot.accounts.find((a) => a.id === explicitAccountId) ?? snapshot.accounts.find((a) => a.state === 'READY')
       if (!targetAcc) return
       const term = snapshot.terminals.find((t) => t.id === terminalId)
       setSnapshot({
         ...snapshot,
         terminals: snapshot.terminals.map((t) =>
-          t.id === terminalId
-            ? { ...t, accountId: targetAcc.id, accountName: targetAcc.name, health: 'IDLE' }
-            : t
+          t.id === terminalId ? { ...t, accountId: targetAcc.id, accountName: targetAcc.name, health: 'IDLE' } : t
         ),
         events: [
           {
@@ -152,7 +149,9 @@ export default function App() {
   if (!snapshot) {
     return (
       <div className="app-container" style={{ justifyContent: 'center', alignItems: 'center' }}>
-        <span style={{ color: '#64748b' }}>Carregando Relay...</span>
+        <span role={loadError ? 'alert' : undefined} style={{ color: loadError ? '#f87171' : '#64748b' }}>
+          {loadError || 'Carregando Relay...'}
+        </span>
       </div>
     )
   }
@@ -162,13 +161,9 @@ export default function App() {
   const readyCount = snapshot.accounts.filter((a) => a.state === 'READY').length
   const cooldownCount = snapshot.accounts.filter(
     (a) =>
-      a.state === 'COOLDOWN_5H' ||
-      a.state === 'DRAINING' ||
-      (a.gemini5hRemaining !== null && a.gemini5hRemaining <= 10)
+      a.state === 'COOLDOWN_5H' || a.state === 'DRAINING' || (a.gemini5hRemaining !== null && a.gemini5hRemaining <= 10)
   ).length
-  const errorCount = snapshot.accounts.filter(
-    (a) => a.state === 'AUTH_ERROR' || a.state === 'EXHAUSTED_WEEKLY'
-  ).length
+  const errorCount = snapshot.accounts.filter((a) => a.state === 'AUTH_ERROR' || a.state === 'EXHAUSTED_WEEKLY').length
 
   const filteredAccounts = snapshot.accounts.filter((a) => {
     if (filter === 'ready') return a.state === 'READY'
@@ -178,8 +173,7 @@ export default function App() {
         a.state === 'DRAINING' ||
         (a.gemini5hRemaining !== null && a.gemini5hRemaining <= 10)
       )
-    if (filter === 'erros')
-      return a.state === 'AUTH_ERROR' || a.state === 'EXHAUSTED_WEEKLY'
+    if (filter === 'erros') return a.state === 'AUTH_ERROR' || a.state === 'EXHAUSTED_WEEKLY'
     return true
   })
 
@@ -211,9 +205,7 @@ export default function App() {
 
           <div
             className="failover-capsule"
-            onClick={() =>
-              void handleUpdateConfig({ autoFailover: !snapshot.config.autoFailover })
-            }
+            onClick={() => void handleUpdateConfig({ autoFailover: !snapshot.config.autoFailover })}
           >
             <span className="dot dot-green" />
             <span>Auto-Failover</span>
@@ -255,14 +247,12 @@ export default function App() {
             onClick={() => void handleRefresh('quotas')}
           >
             <span className="dot dot-blue" />
-            <span>{snapshot.isRefreshingQuotas || refreshAction === 'quotas' ? 'Consultando cotas…' : 'Atualizar cotas'}</span>
+            <span>
+              {snapshot.isRefreshingQuotas || refreshAction === 'quotas' ? 'Consultando cotas…' : 'Atualizar cotas'}
+            </span>
           </button>
 
-          <button
-            className="btn-scan"
-            disabled={!canRefresh}
-            onClick={() => void handleRefresh('terminals')}
-          >
+          <button className="btn-scan" disabled={!canRefresh} onClick={() => void handleRefresh('terminals')}>
             <span>{refreshAction === 'terminals' ? 'Escaneando…' : '>_ Escanear Terminais'}</span>
           </button>
 
@@ -279,25 +269,17 @@ export default function App() {
 
           {typeof window !== 'undefined' && window.relay && (
             <div className="win-controls">
-              <button
-                className="win-btn"
-                title="Minimizar"
-                onClick={() => void window.relay.windowMinimize()}
-              >
+              <button className="win-btn" title="Minimizar" onClick={() => void window.relay?.windowMinimize()}>
                 <Minus size={13} />
               </button>
               <button
                 className="win-btn"
                 title={isMaximized ? 'Restaurar' : 'Maximizar'}
-                onClick={() => void window.relay.windowToggleMaximize().then(setIsMaximized)}
+                onClick={() => void window.relay?.windowToggleMaximize().then(setIsMaximized)}
               >
                 {isMaximized ? <Copy size={11} /> : <Square size={11} />}
               </button>
-              <button
-                className="win-btn win-btn-close"
-                title="Fechar"
-                onClick={() => void window.relay.windowClose()}
-              >
+              <button className="win-btn win-btn-close" title="Fechar" onClick={() => void window.relay?.windowClose()}>
                 <X size={14} />
               </button>
             </div>
@@ -308,30 +290,21 @@ export default function App() {
       {/* 2. SUBNAV / TABS / FILTERS */}
       <nav className="subnav">
         <div className="subnav-tabs">
-          <button
-            className={`nav-tab ${tab === 'accounts' ? 'active' : ''}`}
-            onClick={() => setTab('accounts')}
-          >
+          <button className={`nav-tab ${tab === 'accounts' ? 'active' : ''}`} onClick={() => setTab('accounts')}>
             <Zap size={13} className="tab-icon" />
             <span>Contas</span>
             <span className="counter-pill">{totalCount}</span>
             {tab === 'accounts' && <div className="tab-active-indicator" />}
           </button>
 
-          <button
-            className={`nav-tab ${tab === 'terminals' ? 'active' : ''}`}
-            onClick={() => setTab('terminals')}
-          >
+          <button className={`nav-tab ${tab === 'terminals' ? 'active' : ''}`} onClick={() => setTab('terminals')}>
             <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>&gt;_</span>
             <span>Terminais</span>
             <span className="counter-pill">{totalTerminals}</span>
             {tab === 'terminals' && <div className="tab-active-indicator" />}
           </button>
 
-          <button
-            className={`nav-tab ${tab === 'settings' ? 'active' : ''}`}
-            onClick={() => setTab('settings')}
-          >
+          <button className={`nav-tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
             <Settings size={13} className="tab-icon" />
             <span>Logs &amp; Config</span>
             {tab === 'settings' && <div className="tab-active-indicator" />}
@@ -340,10 +313,7 @@ export default function App() {
 
         {tab === 'accounts' && (
           <div className="subnav-filters">
-            <button
-              className={`filter-pill ${filter === 'todos' ? 'active' : ''}`}
-              onClick={() => setFilter('todos')}
-            >
+            <button className={`filter-pill ${filter === 'todos' ? 'active' : ''}`} onClick={() => setFilter('todos')}>
               Todos ({totalCount})
             </button>
             <button

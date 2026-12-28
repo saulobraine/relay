@@ -19,14 +19,19 @@ it('expõe a API do Relay e encaminha comandos ao canal correto', async () => {
   await relayApi.updateConfig({ autoFailover: false })
   await relayApi.clearLogs()
   expect(electron.ipcRenderer.invoke.mock.calls).toEqual([
-    ['relay:getSnapshot'], ['relay:refreshQuotas'], ['relay:refreshTerminals'],
-    ['relay:swapTerminal', 't', 'a'], ['relay:getAccountModels', 'a'],
-    ['relay:updateConfig', { autoFailover: false }], ['relay:clearLogs']
+    ['relay:getSnapshot'],
+    ['relay:refreshQuotas'],
+    ['relay:refreshTerminals'],
+    ['relay:swapTerminal', 't', 'a'],
+    ['relay:getAccountModels', 'a'],
+    ['relay:updateConfig', { autoFailover: false }],
+    ['relay:clearLogs']
   ])
 })
 
 it.each([
-  ['relay:snapshot', relayApi.onSnapshot], ['relay:windowMaximized', relayApi.onWindowMaximized]
+  ['relay:snapshot', relayApi.onSnapshot],
+  ['relay:windowMaximized', relayApi.onWindowMaximized]
 ] as const)('libera a inscrição no canal %s', (channel, subscribe) => {
   const listener = vi.fn()
   const unsubscribe = subscribe(listener)
@@ -36,4 +41,3 @@ it.each([
   unsubscribe()
   expect(electron.ipcRenderer.removeListener).toHaveBeenCalledWith(channel, handler)
 })
-

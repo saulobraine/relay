@@ -16,10 +16,7 @@ export function classifyAccount(params: {
   if (w !== null && w <= Math.max(2, params.minWeeklyPercent * 0.5)) return 'EXHAUSTED_WEEKLY'
   if (h !== null && h <= Math.max(3, params.min5hPercent * 0.4)) return 'COOLDOWN_5H'
 
-  if (
-    (w !== null && w <= params.minWeeklyPercent) ||
-    (h !== null && h <= params.min5hPercent)
-  ) {
+  if ((w !== null && w <= params.minWeeklyPercent) || (h !== null && h <= params.min5hPercent)) {
     return 'DRAINING'
   }
 

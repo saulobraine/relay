@@ -23,9 +23,9 @@ function buildCliEnv(ctx: MaestriContext): NodeJS.ProcessEnv {
       env[key] = value
     }
   }
-  env.MAESTRI_PIPE = ctx.pipePath
-  env.MAESTRI_WORKSPACE_ID = ctx.workspaceId
-  env.MAESTRI_TERMINAL_ID = ctx.terminalId
+  env['MAESTRI_PIPE'] = ctx.pipePath
+  env['MAESTRI_WORKSPACE_ID'] = ctx.workspaceId
+  env['MAESTRI_TERMINAL_ID'] = ctx.terminalId
   return env
 }
 
@@ -63,14 +63,15 @@ export async function listConnectedAgents(ctx: MaestriContext): Promise<Connecte
     if (!inConnectedAgents || !line.startsWith('- ')) continue
 
     const nameMatch = /name:\s*"([^"]+)"/.exec(line)
-    if (!nameMatch) continue
+    const name = nameMatch?.[1]
+    if (!name) continue
     const roleMatch = /role:\s*"([^"]+)"/.exec(line)
     const accountMatch = /account:\s*"([^"]+)"/.exec(line)
 
     agents.push({
-      name: nameMatch[1],
-      role: roleMatch ? roleMatch[1] : null,
-      account: accountMatch ? accountMatch[1] : null
+      name,
+      role: roleMatch?.[1] ?? null,
+      account: accountMatch?.[1] ?? null
     })
   }
 
@@ -107,9 +108,11 @@ export async function listLoadedWorkspaces(ctx: MaestriContext): Promise<Set<str
   const loaded = new Set<string>()
   for (const rawLine of output.split(/\r?\n/)) {
     const match = /^"(.+?)"\s*—\s*(.+)$/.exec(rawLine.trim())
-    if (!match) continue
-    const [directory, ...flags] = match[2].split(/\s+·\s+/)
-    if (!flags.includes('unloaded')) loaded.add(workspaceKey(match[1], directory))
+    if (!match || !match[1] || !match[2]) continue
+    const parsed = match[2].split(/\s+·\s+/)
+    const directory = parsed[0]
+    const flags = parsed.slice(1)
+    if (directory && !flags.includes('unloaded')) loaded.add(workspaceKey(match[1], directory))
   }
   return loaded
 }
@@ -123,9 +126,13 @@ export async function listLoadedFloors(ctx: MaestriContext): Promise<Set<string>
     // Current CLI: `Ground - C:\\path  ·  active  ·  loaded`.
     // Older builds used: `"Ground" — C:\\path · loaded`.
     const match = /^"(.+?)"\s*—\s*(.+)$/.exec(line) ?? /^(.+?)\s+-\s+(.+)$/.exec(line)
-    if (!match) continue
-    const flags = match[2].split(/\s+·\s+/).slice(1).map((flag) => flag.trim().toLowerCase())
-    if (!flags.includes('unloaded')) loaded.add(match[1].toLowerCase())
+    if (!match || !match[1] || !match[2]) continue
+    const flags = match[2]
+      .split(/\s+·\s+/)
+      .slice(1)
+      .map((flag) => flag.trim().toLowerCase())
+    const floorName = match[1]
+    if (!flags.includes('unloaded')) loaded.add(floorName.toLowerCase())
   }
   return loaded
 }

@@ -1,20 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { AccountModelResult, RelayConfig, RelaySnapshot } from '../shared/types'
+import type { RelayApi } from '../shared/api'
+import type { AccountModelResult, RelayConfig, RelaySnapshot, SwapResult } from '../shared/types'
 
-export const relayApi = {
+export const relayApi: RelayApi = {
   getSnapshot: (): Promise<RelaySnapshot> => ipcRenderer.invoke('relay:getSnapshot'),
   refreshQuotas: (): Promise<void> => ipcRenderer.invoke('relay:refreshQuotas'),
   refreshTerminals: (): Promise<void> => ipcRenderer.invoke('relay:refreshTerminals'),
   clearLogs: (): Promise<void> => ipcRenderer.invoke('relay:clearLogs'),
   getAccountModels: (accountId: string): Promise<AccountModelResult> =>
     ipcRenderer.invoke('relay:getAccountModels', accountId),
-  swapTerminal: (
-    terminalId: string,
-    explicitAccountId?: string
-  ): Promise<{ ok: boolean; message: string }> =>
+  swapTerminal: (terminalId: string, explicitAccountId?: string): Promise<SwapResult> =>
     ipcRenderer.invoke('relay:swapTerminal', terminalId, explicitAccountId),
-  updateConfig: (patch: Partial<RelayConfig>): Promise<RelayConfig> =>
-    ipcRenderer.invoke('relay:updateConfig', patch),
+  updateConfig: (patch: Partial<RelayConfig>): Promise<RelayConfig> => ipcRenderer.invoke('relay:updateConfig', patch),
   onSnapshot: (callback: (snapshot: RelaySnapshot) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, snap: RelaySnapshot): void => {
       callback(snap)

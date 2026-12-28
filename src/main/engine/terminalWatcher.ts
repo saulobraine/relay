@@ -11,7 +11,7 @@ const AUTH_ERROR_PATTERNS = [
 ]
 
 export function extractRecentLines(buffer: string, maxLines = 35): string {
-  const lines = buffer
+  const lines = stripVTControlCharacters(buffer)
     .split(/\r?\n/)
     .map((l) => l.trimEnd())
     .filter((l) => l.trim().length > 0)
@@ -28,14 +28,16 @@ export function readTerminalModel(buffer: string, agentType: string): TerminalMo
   if (!status) return null
 
   const fields = status.split(/\s+·\s+/).map((field) => field.trim())
-  if (/^(auto|default|plan|accept[ -]?edits)$/i.test(fields[0])) fields.shift()
-  const [name, effort] = fields
-  if (!/^(?:(?:Gemini|Claude|GPT)[ -][\w. ()+/-]+|Orchestrator(?: \([\w -]+\))?)$/i.test(name ?? '')) {
+  const first = fields[0]
+  if (first && /^(auto|default|plan|accept[ -]?edits)$/i.test(first)) fields.shift()
+  const name = fields[0]
+  const effort = fields[1]
+  if (!name || !/^(?:(?:Gemini|Claude|GPT)[ -][\w. ()+/-]+|Orchestrator(?: \([\w -]+\))?)$/i.test(name)) {
     return null
   }
   return {
     name,
-    effort: /^(low|medium|high|xhigh|max)$/i.test(effort ?? '') ? effort.toLowerCase() : null
+    effort: effort && /^(low|medium|high|xhigh|max)$/i.test(effort) ? effort.toLowerCase() : null
   }
 }
 
@@ -56,7 +58,8 @@ export function detectTerminalHealth(buffer: string): TerminalHealthState {
   const lastLine = lines.at(-1)?.trim() ?? ''
   const hasShortcutFooter = /^\?\s+for shortcuts(?:\s|$)/i.test(lastLine)
   const prompt = /^(?:>|❯|›)(?:\s+Auto mode.*)?$/i
-  const activity = /(?:\b(?:esc|escape|ctrl\+c)\s+to\s+(?:interrupt|cancel|stop)\b|^[✦✧*●⠋-⠿]\s*(?:thinking|working|processing|running)\b)/iu
+  const activity =
+    /(?:\b(?:esc|escape|ctrl\+c)\s+to\s+(?:interrupt|cancel|stop)\b|^[✦✧*●⠋-⠿]\s*(?:thinking|working|processing|running)\b)/iu
 
   // A persistent shortcuts footer can still be visible during a running turn.
   for (const line of [...lines].reverse()) {
