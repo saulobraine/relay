@@ -1,6 +1,5 @@
 import { app, Notification } from 'electron'
 import { autoUpdater } from 'electron-updater'
-import type { AppUpdateStatus } from '../../shared/types'
 import type { RelayScheduler } from './scheduler'
 
 export function installUpdate(): void {
@@ -14,11 +13,12 @@ export async function checkForUpdates(scheduler?: RelayScheduler): Promise<void>
   if (app.isPackaged) {
     await autoUpdater.checkForUpdatesAndNotify()
   } else if (scheduler) {
-    setTimeout(() => {
+    const timer = setTimeout(() => {
       if (scheduler.getUpdateStatus().state === 'checking') {
         scheduler.setUpdateStatus({ state: 'idle' })
       }
     }, 500)
+    timer.unref?.()
   }
 }
 
@@ -60,10 +60,7 @@ export function initAutoUpdater(scheduler: RelayScheduler): void {
     autoUpdater.on('error', (err) => {
       const message = err instanceof Error ? err.message : String(err)
       scheduler.setUpdateStatus({ state: 'error', error: message })
-      void scheduler.logEvent(
-        'warn',
-        `Falha na verificação de atualização automática: ${message}`
-      )
+      void scheduler.logEvent('warn', `Falha na verificação de atualização automática: ${message}`)
     })
 
     if (app.isPackaged) {
@@ -71,10 +68,7 @@ export function initAutoUpdater(scheduler: RelayScheduler): void {
       autoUpdater.checkForUpdatesAndNotify().catch((err) => {
         const message = err instanceof Error ? err.message : String(err)
         scheduler.setUpdateStatus({ state: 'error', error: message })
-        void scheduler.logEvent(
-          'warn',
-          `Erro ao verificar atualizações: ${message}`
-        )
+        void scheduler.logEvent('warn', `Erro ao verificar atualizações: ${message}`)
       })
     }
   } catch (err) {
