@@ -138,10 +138,13 @@ function registerIpc(): void {
   ipcMain.handle('relay:swapTerminal', async (_event, rawTerminalId: unknown, rawExplicitAccountId?: unknown) => {
     const terminalId = parseTerminalId(rawTerminalId)
     if (!terminalId) return { ok: false, message: 'Identificador de terminal inválido.' }
-    const explicitAccountId =
-      rawExplicitAccountId === undefined || rawExplicitAccountId === null
-        ? undefined
-        : (parseAccountId(rawExplicitAccountId) ?? undefined)
+    let explicitAccountId: string | undefined
+    if (rawExplicitAccountId !== undefined && rawExplicitAccountId !== null) {
+      const parsedAccountId = parseAccountId(rawExplicitAccountId)
+      // Um id explícito inválido nunca pode cair no auto-pick (troca silenciosa de conta).
+      if (!parsedAccountId) return { ok: false, message: 'Identificador de conta inválido.' }
+      explicitAccountId = parsedAccountId
+    }
     return scheduler.swapTerminalToBest(terminalId, explicitAccountId)
   })
   ipcMain.handle('relay:updateConfig', async (_event, rawPatch: unknown) => {
