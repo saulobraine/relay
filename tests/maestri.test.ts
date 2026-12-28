@@ -153,3 +153,23 @@ it('reconhece o pipe de Maestri e tolera falha de leitura', async () => {
   expect(await discoverMaestriPipe()).toBeNull()
   vi.unstubAllEnvs()
 })
+
+it('escolhe o pipe mais recente por mtime e desempata pelo nome', async () => {
+  vi.stubEnv('MAESTRI_PIPE', '')
+  const readdir = vi.spyOn(fs, 'readdir')
+  const stat = vi.spyOn(fs, 'stat')
+
+  readdir.mockImplementationOnce(async () => ['maestri-aaa', 'maestri-bbb'] as never)
+  stat.mockImplementation((async (target: string) => ({
+    mtimeMs: target.endsWith('maestri-bbb') ? 2000 : 1000
+  })) as never)
+  expect(await discoverMaestriPipe()).toMatch(/maestri-bbb$/)
+
+  // mesmo mtime: desempata alfabeticamente
+  readdir.mockImplementationOnce(async () => ['maestri-zzz', 'maestri-aaa'] as never)
+  stat.mockImplementation((async () => ({ mtimeMs: 1500 })) as never)
+  expect(await discoverMaestriPipe()).toMatch(/maestri-aaa$/)
+
+  stat.mockRestore()
+  vi.unstubAllEnvs()
+})
