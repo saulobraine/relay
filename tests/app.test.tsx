@@ -81,3 +81,18 @@ it('renderiza feedback visual de atualização pronta e em download no cabeçalh
   render(<App />)
   expect(await screen.findByText('Baixando v0.2.0...')).toBeTruthy()
 })
+
+it('mostra erro explícito quando a ponte IPC falha em vez de ficar carregando', async () => {
+  const relay = {
+    getSnapshot: vi.fn().mockRejectedValue(new Error('ipc offline')),
+    onSnapshot: vi.fn(() => vi.fn()),
+    onWindowMaximized: vi.fn(() => vi.fn()),
+    windowIsMaximized: vi.fn().mockResolvedValue(false)
+  }
+  vi.stubGlobal('relay', relay)
+  render(<App />)
+  expect(await screen.findByRole('alert')).toHaveProperty(
+    'textContent',
+    'Não foi possível carregar o estado do Relay (falha na ponte IPC).'
+  )
+})

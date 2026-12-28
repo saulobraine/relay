@@ -19,10 +19,14 @@ export default function App() {
   const [isMaximized, setIsMaximized] = useState(false)
   const [refreshAction, setRefreshAction] = useState<RefreshAction | null>(null)
   const [refreshMessage, setRefreshMessage] = useState('')
+  const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
     if (typeof window !== 'undefined' && window.relay) {
-      void window.relay.getSnapshot().then(setSnapshot)
+      void window.relay
+        .getSnapshot()
+        .then(setSnapshot)
+        .catch(() => setLoadError('Não foi possível carregar o estado do Relay (falha na ponte IPC).'))
       void window.relay.windowIsMaximized().then(setIsMaximized)
       const unsubSnap = window.relay.onSnapshot(setSnapshot)
       const unsubMax = window.relay.onWindowMaximized(setIsMaximized)
@@ -33,6 +37,9 @@ export default function App() {
     } else if (import.meta.env.DEV) {
       // Browser preview / portal QA mode (development only).
       void import('./mocks/mockSnapshot').then(({ MOCK_SNAPSHOT }) => setSnapshot(MOCK_SNAPSHOT))
+    } else {
+      // Fora do Electron e fora de dev não existe fonte de dados: falha explícita em vez de loading eterno.
+      setLoadError('A ponte com o processo principal do Relay não está disponível.')
     }
   }, [])
 
@@ -142,7 +149,9 @@ export default function App() {
   if (!snapshot) {
     return (
       <div className="app-container" style={{ justifyContent: 'center', alignItems: 'center' }}>
-        <span style={{ color: '#64748b' }}>Carregando Relay...</span>
+        <span role={loadError ? 'alert' : undefined} style={{ color: loadError ? '#f87171' : '#64748b' }}>
+          {loadError || 'Carregando Relay...'}
+        </span>
       </div>
     )
   }
