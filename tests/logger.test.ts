@@ -68,8 +68,13 @@ describe('logger persistente', () => {
       'openai=sk-proj1234567890abcdef1234',
       'github=ghp_1234567890abcdefghij123456',
       'JETSKI_OAUTH_TOKEN=super-secret-oauth',
-      'https://example.com/auth?access_token=tok123&refresh_token=ref456&ok=1'
-    ].join(' ')
+      'https://example.com/auth?access_token=tok123&refresh_token=ref456&ok=1',
+      'Cookie: session=cookie-secret-val; theme=dark',
+      'Set-Cookie: sid=set-cookie-secret-val; HttpOnly',
+      'refresh=1//0gAbCdEfGhIjKlMnOpQrStUvWxYz123456',
+      'payload={"access_token":"json-secret-tok","other":"visible"}',
+      'https://example.com/callback#access_token=frag-secret-tok&state=ok'
+    ].join('\n')
 
     const cleaned = sanitizeText(rawText)
     expect(cleaned).not.toContain('abc.def.ghi')
@@ -81,12 +86,22 @@ describe('logger persistente', () => {
     expect(cleaned).not.toContain('super-secret-oauth')
     expect(cleaned).not.toContain('tok123')
     expect(cleaned).not.toContain('ref456')
+    expect(cleaned).not.toContain('cookie-secret-val')
+    expect(cleaned).not.toContain('set-cookie-secret-val')
+    expect(cleaned).not.toContain('0gAbCdEfGhIjKlMnOpQrStUvWxYz123456')
+    expect(cleaned).not.toContain('json-secret-tok')
+    expect(cleaned).not.toContain('frag-secret-tok')
     expect(cleaned).toContain('Bearer [REDACTED]')
     expect(cleaned).toContain('[REDACTED_TOKEN]')
     expect(cleaned).toContain('[REDACTED_JWT]')
     expect(cleaned).toContain('[REDACTED_KEY]')
     expect(cleaned).toContain('JETSKI_OAUTH_TOKEN=[REDACTED]')
     expect(cleaned).toContain('access_token=[REDACTED]&refresh_token=[REDACTED]&ok=1')
+    expect(cleaned).toContain('Cookie: [REDACTED]')
+    expect(cleaned).toContain('Set-Cookie: [REDACTED]')
+    expect(cleaned).toContain('refresh=[REDACTED_REFRESH_TOKEN]')
+    expect(cleaned).toContain('{"access_token":"[REDACTED]","other":"visible"}')
+    expect(cleaned).toContain('#access_token=[REDACTED]&state=ok')
 
     const err = Object.assign(new Error('Falha com Bearer secret999'), {
       code: 'EFAIL',

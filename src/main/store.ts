@@ -2,10 +2,8 @@ import { app } from 'electron'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { RelayConfig, RelayEvent } from '../shared/types'
-import { logDebug, logError, logWarn, setLogDirResolver } from './logger'
+import { logDebug, logError, logWarn } from './logger'
 import { DEFAULT_RELAY_CONFIG, parseRelayConfig, parseRelayEvents, relayConfigPatchSchema } from './validation'
-
-setLogDirResolver(() => app.getPath('userData'))
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)

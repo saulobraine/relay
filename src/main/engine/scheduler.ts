@@ -308,7 +308,11 @@ export class RelayScheduler {
       `Sync ao vivo concluído (${durationMs}ms): ${summary.total} conta(s) — ` +
       `READY=${summary.READY}, COOLDOWN_5H=${summary.COOLDOWN_5H}, ` +
       `EXHAUSTED_WEEKLY=${summary.EXHAUSTED_WEEKLY}, AUTH_ERROR=${summary.AUTH_ERROR}, UNKNOWN=${summary.UNKNOWN}`
-    await this.pushEvent(failedAccounts.length > 0 ? 'warn' : 'info', summaryMsg)
+    if (failedAccounts.length > 0) {
+      logWarn('scheduler', summaryMsg)
+    } else {
+      logInfo('scheduler', summaryMsg)
+    }
 
     for (const acc of failedAccounts) {
       const level: RelayEvent['level'] = acc.state === 'AUTH_ERROR' ? 'error' : 'warn'

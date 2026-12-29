@@ -312,7 +312,7 @@ it('deduplica e limita os avisos do escaneamento de terminais', async () => {
   expect(parts.length).toBeLessThanOrEqual(5)
 })
 
-it('registra resumo warn e eventos error/warn em relay-events e no logger quando collectLiveQuotas encontra falhas', async () => {
+it('registra resumo no logger e apenas falhas individuais em relay-events quando collectLiveQuotas encontra falhas', async () => {
   const logDir = await fs.mkdtemp(path.join(tmpdir(), 'relay-scheduler-log-'))
   setLogDirResolver(() => logDir)
   try {
@@ -327,12 +327,9 @@ it('registra resumo warn e eventos error/warn em relay-events e no logger quando
     await flushLogger()
 
     const latestEvents = scheduler.getSnapshot().events
+    expect(latestEvents.some((ev) => ev.message.includes('Sync ao vivo concluído'))).toBe(false)
     expect(latestEvents).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({
-          level: 'warn',
-          message: expect.stringContaining('AUTH_ERROR=1, UNKNOWN=1')
-        }),
         expect.objectContaining({
           level: 'error',
           message: expect.stringContaining(
@@ -354,7 +351,8 @@ it('registra resumo warn e eventos error/warn em relay-events e no logger quando
 
     const logContent = await fs.readFile(path.join(logDir, 'relay.log'), 'utf8')
     expect(logContent).toContain('[INFO] [scheduler] Iniciando sincronização ao vivo de cotas.')
-    expect(logContent).toContain('[WARN] [scheduler:event] Sync ao vivo concluído')
+    expect(logContent).toContain('[WARN] [scheduler] Sync ao vivo concluído')
+    expect(logContent).toContain('AUTH_ERROR=1, UNKNOWN=1')
     expect(logContent).toContain(
       '[ERROR] [scheduler:event] Falha na coleta ao vivo de "AuthFail" (AUTH_ERROR): Eligibility check failed'
     )
