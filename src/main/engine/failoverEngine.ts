@@ -1,4 +1,5 @@
 import type { AccountStatus, MonitoredTerminal } from '../../shared/types'
+import { logDebug, logError, logInfo, logWarn } from '../logger'
 import { askTerminal, checkTerminal, replaceTerminalAccount, type MaestriContext } from '../maestri/cliBridge'
 import { extractRecentLines, isPromptReadyAfterRestart } from './terminalWatcher'
 
@@ -60,7 +61,21 @@ export async function executeTerminalFailover(params: {
   sendHandoff?: boolean
 }): Promise<FailoverResult> {
   const { pipePath, terminal, targetAccount, sendHandoff = true } = params
+  const startedAt = performance.now()
+  logInfo('failoverEngine', 'Iniciando failover de terminal.', {
+    terminalId: terminal.id,
+    terminalName: terminal.name,
+    workspaceName: terminal.workspaceName,
+    fromAccount: terminal.accountName,
+    toAccount: targetAccount.name,
+    sendHandoff
+  })
   if (!terminal.managerTerminalId) {
+    logError('failoverEngine', 'Failover abortado: Maestro indisponível.', {
+      terminalId: terminal.id,
+      terminalName: terminal.name,
+      workspaceName: terminal.workspaceName
+    })
     return {
       ok: false,
       terminalName: terminal.name,
@@ -80,13 +95,34 @@ export async function executeTerminalFailover(params: {
   try {
     const freshBuf = await checkTerminal(ctx, terminal.name)
     priorSnippet = extractRecentLines(freshBuf, 35)
-  } catch {
+    logDebug('failoverEngine', 'Snapshot atualizado do terminal capturado antes da troca.', {
+      terminalName: terminal.name,
+      snippetLength: priorSnippet.length
+    })
+  } catch (err) {
+    logWarn('failoverEngine', 'Falha ao capturar tela ao vivo antes da troca; usando snippet em cache.', {
+      terminalName: terminal.name,
+      error: err
+    })
     // Use cached snippet if live check fails
   }
 
   try {
     await replaceTerminalAccount(ctx, terminal.name, targetAccount.name)
+    logInfo('failoverEngine', 'Conta do terminal substituída com sucesso.', {
+      terminalName: terminal.name,
+      fromAccount: terminal.accountName,
+      toAccount: targetAccount.name,
+      durationMs: Math.round(performance.now() - startedAt)
+    })
   } catch (err) {
+    logError('failoverEngine', 'Falha ao substituir conta do terminal.', {
+      terminalName: terminal.name,
+      fromAccount: terminal.accountName,
+      toAccount: targetAccount.name,
+      durationMs: Math.round(performance.now() - startedAt),
+      error: err
+    })
     return {
       ok: false,
       terminalName: terminal.name,
@@ -98,6 +134,10 @@ export async function executeTerminalFailover(params: {
   }
 
   if (!sendHandoff) {
+    logInfo('failoverEngine', 'Failover finalizado sem handoff.', {
+      terminalName: terminal.name,
+      durationMs: Math.round(performance.now() - startedAt)
+    })
     return {
       ok: true,
       terminalName: terminal.name,
@@ -109,6 +149,11 @@ export async function executeTerminalFailover(params: {
 
   const ready = await waitForPromptReady(ctx, terminal.name, 18000)
   if (!ready) {
+    logWarn('failoverEngine', 'Prompt não ficou pronto dentro do timeout para handoff.', {
+      terminalName: terminal.name,
+      toAccount: targetAccount.name,
+      durationMs: Math.round(performance.now() - startedAt)
+    })
     return {
       ok: true,
       terminalName: terminal.name,
@@ -122,6 +167,12 @@ export async function executeTerminalFailover(params: {
   try {
     const prompt = buildHandoffPrompt(terminal.accountName, targetAccount.name, priorSnippet, true)
     await askTerminal(ctx, terminal.name, prompt, 25000)
+    logInfo('failoverEngine', 'Handoff enviado ao terminal.', {
+      terminalName: terminal.name,
+      toAccount: targetAccount.name,
+      promptLength: prompt.length,
+      durationMs: Math.round(performance.now() - startedAt)
+    })
     return {
       ok: true,
       terminalName: terminal.name,
@@ -130,6 +181,12 @@ export async function executeTerminalFailover(params: {
       handoffSent: true
     }
   } catch (err) {
+    logError('failoverEngine', 'Conta trocada, mas falhou ao enviar handoff.', {
+      terminalName: terminal.name,
+      toAccount: targetAccount.name,
+      durationMs: Math.round(performance.now() - startedAt),
+      error: err
+    })
     return {
       ok: true,
       terminalName: terminal.name,

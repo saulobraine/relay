@@ -1,5 +1,31 @@
 import type { AccountHealthState, AccountStatus, RelayConfig } from '../../shared/types'
 
+export interface AccountStateSummary {
+  total: number
+  READY: number
+  DRAINING: number
+  COOLDOWN_5H: number
+  EXHAUSTED_WEEKLY: number
+  AUTH_ERROR: number
+  UNKNOWN: number
+}
+
+export function summarizeAccountStates(accounts: AccountStatus[]): AccountStateSummary {
+  const counts: AccountStateSummary = {
+    total: accounts.length,
+    READY: 0,
+    DRAINING: 0,
+    COOLDOWN_5H: 0,
+    EXHAUSTED_WEEKLY: 0,
+    AUTH_ERROR: 0,
+    UNKNOWN: 0
+  }
+  for (const acc of accounts) {
+    counts[acc.state] = (counts[acc.state] ?? 0) + 1
+  }
+  return counts
+}
+
 export function classifyAccount(params: {
   gemini5hRemaining: number | null
   geminiWeeklyRemaining: number | null

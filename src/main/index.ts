@@ -5,7 +5,10 @@ import { RelayScheduler } from './engine/scheduler'
 import { checkForUpdates, initAutoUpdater, installUpdate } from './engine/autoUpdater'
 import { readAntigravityAccounts } from './maestri/workspaceReader'
 import { fetchAvailableAccountModels } from './quota/accountCollector'
+import { flushLogger, setLogDirResolver } from './logger'
 import { parseAccountId, parseTerminalId, relayConfigPatchSchema } from './validation'
+
+setLogDirResolver(() => app.getPath('userData'))
 
 let mainWindow: BrowserWindow | null = null
 
@@ -215,6 +218,7 @@ if (!singleLock) {
   app.on('before-quit', () => {
     isQuitting = true
     scheduler.stop()
+    void flushLogger()
   })
 
   app.on('window-all-closed', () => {
