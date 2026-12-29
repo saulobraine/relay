@@ -3,6 +3,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { promisify } from 'node:util'
 import type { AccountModelResult, AccountPlan, AccountStatus, AvailableAccountModel } from '../../shared/types'
+import { logDebug, logError, logInfo, logWarn, truncateText } from '../logger'
 import {
   getDefaultAgyCliPath,
   getMaestriLocalAccountsRoot,
@@ -10,9 +11,10 @@ import {
   type PersistedAccount
 } from '../maestri/workspaceReader'
 import { parseAccountPlan, parseAgyUsage, parseMaestriStatus, type MaestriStatusProvider } from '../validation'
-import { classifyAccount, computeAccountScore } from './scorer'
+import { classifyAccount, computeAccountScore, summarizeAccountStates } from './scorer'
 
 const execFileAsync = promisify(execFile)
+const MAX_DIAGNOSTIC_OUTPUT_CHARS = 4000
 
 function normalizePercent(fraction: number | undefined | null): number | null {
   if (typeof fraction !== 'number' || Number.isNaN(fraction)) return null
@@ -34,14 +36,36 @@ export async function readCachedUsageStatus(
   let parsedStatus: unknown
   try {
     parsedStatus = JSON.parse(await fs.readFile(statusPath, 'utf8')) as unknown
-  } catch {
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    if (code === 'ENOENT') {
+      logDebug('accountCollector', 'Arquivo .status.json do Maestri ausente.', { statusPath })
+    } else {
+      logWarn('accountCollector', 'Falha ao ler/parsear .status.json do Maestri.', { statusPath, error: err })
+    }
     parsedStatus = null
   }
   const status = parseMaestriStatus(parsedStatus)
 
   const providerMap = new Map<string, MaestriStatusProvider>()
+  const flaggedProviders: Array<{ id: string; name: string; state: string | null; error: string | null }> = []
   for (const provider of status.providers ?? []) {
     providerMap.set(provider.id.toLowerCase(), provider)
+    const normalizedState = provider.state?.toLowerCase() ?? null
+    if (normalizedState === 'off' || normalizedState === 'failed' || normalizedState === 'error' || provider.error) {
+      flaggedProviders.push({
+        id: provider.id,
+        name: provider.name,
+        state: provider.state ?? null,
+        error: provider.error ?? null
+      })
+    }
+  }
+  if (flaggedProviders.length > 0) {
+    logWarn('accountCollector', 'Providers em .status.json com estado off/failed/error.', {
+      count: flaggedProviders.length,
+      providers: flaggedProviders
+    })
   }
 
   return accounts.map((acc) => {
@@ -168,16 +192,30 @@ export async function fetchLiveAccountUsage(
   timeoutSeconds: number
 ): Promise<AccountStatus> {
   const agyPath = getDefaultAgyCliPath()
-
+  const startedAt = performance.now()
   const now = new Date().toISOString()
+  let lastStdout: string | null = null
+  let lastStderr: string | null = null
+
+  logDebug('accountCollector', 'Iniciando coleta ao vivo da conta.', {
+    accountId: acc.id,
+    accountName: acc.name,
+    cli: acc.cli,
+    activeTerminalCount,
+    timeoutSeconds,
+    agyPath
+  })
 
   try {
-    const { stdout } = await execFileAsync(agyPath, ['-p', '/usage', '--output-format', 'json'], {
+    const result = await execFileAsync(agyPath, ['-p', '/usage', '--output-format', 'json'], {
       env: buildAccountEnv(acc.id),
       timeout: timeoutSeconds * 1000,
       windowsHide: true,
       maxBuffer: 1024 * 1024
     })
+    const stdout = result.stdout
+    lastStdout = stdout
+    lastStderr = result.stderr ?? null
 
     const parsed = JSON.parse(stdout) as unknown
     const data = parseAgyUsage(parsed)
@@ -229,7 +267,7 @@ export async function fetchLiveAccountUsage(
       minWeeklyPercent
     })
 
-    return {
+    const status: AccountStatus = {
       id: acc.id,
       name: acc.name,
       cli: acc.cli,
@@ -251,16 +289,68 @@ export async function fetchLiveAccountUsage(
       lastCheckedAt: now,
       error: null
     }
+
+    logInfo('accountCollector', 'Coleta ao vivo da conta concluída.', {
+      accountId: acc.id,
+      accountName: acc.name,
+      durationMs: Math.round(performance.now() - startedAt),
+      plan,
+      state,
+      score: status.score,
+      gemini5hRemaining: status.gemini5hRemaining,
+      geminiWeeklyRemaining: status.geminiWeeklyRemaining,
+      thirdParty5hRemaining: status.thirdParty5hRemaining,
+      thirdPartyWeeklyRemaining: status.thirdPartyWeeklyRemaining,
+      gemini5hResetsAt: status.gemini5hResetsAt,
+      geminiWeeklyResetsAt: status.geminiWeeklyResetsAt
+    })
+
+    return status
   } catch (err) {
+    const durationMs = Math.round(performance.now() - startedAt)
     const message = err instanceof Error ? err.message : String(err)
-    const isAuthErr = /Eligibility check failed|Verify your account|signin\/continue/i.test(message)
+    const errDetails = err as Error & {
+      code?: unknown
+      signal?: unknown
+      killed?: unknown
+      stdout?: unknown
+      stderr?: unknown
+    }
+    const rawStdout =
+      errDetails?.stdout !== undefined && errDetails.stdout !== null ? String(errDetails.stdout) : lastStdout
+    const rawStderr =
+      errDetails?.stderr !== undefined && errDetails.stderr !== null ? String(errDetails.stderr) : lastStderr
+    const combinedOutput = `${message}\n${rawStdout ?? ''}\n${rawStderr ?? ''}`
+    const isAuthErr = /Eligibility check failed|Verify your account|signin\/continue/i.test(combinedOutput)
+    const isTimeout =
+      Boolean(errDetails?.killed) || errDetails?.code === 'ETIMEDOUT' || /timed out|timeout/i.test(message)
+    const isParseError = err instanceof SyntaxError || /Saída inválida da CLI do Antigravity/i.test(message)
+    const nextState: AccountStatus['state'] = isAuthErr ? 'AUTH_ERROR' : 'UNKNOWN'
+
+    logError('accountCollector', 'Falha na coleta ao vivo da conta.', {
+      accountId: acc.id,
+      accountName: acc.name,
+      durationMs,
+      state: nextState,
+      isAuthError: isAuthErr,
+      isTimeout,
+      isParseError,
+      errorName: err instanceof Error ? err.name : typeof err,
+      errorMessage: message,
+      code: errDetails?.code ?? null,
+      signal: errDetails?.signal ?? null,
+      killed: Boolean(errDetails?.killed),
+      stdout: rawStdout ? truncateText(rawStdout, MAX_DIAGNOSTIC_OUTPUT_CHARS) : null,
+      stderr: rawStderr ? truncateText(rawStderr, MAX_DIAGNOSTIC_OUTPUT_CHARS) : null,
+      stack: err instanceof Error && err.stack ? truncateText(err.stack, 2000) : null
+    })
 
     return {
       id: acc.id,
       name: acc.name,
       cli: acc.cli,
       plan: 'UNKNOWN',
-      state: isAuthErr ? 'AUTH_ERROR' : 'UNKNOWN',
+      state: nextState,
       score: -1,
       gemini5hRemaining: null,
       gemini5hResetsAt: null,
@@ -282,7 +372,14 @@ export async function fetchAllLiveAccountUsages(
   minWeeklyPercent: number,
   timeoutSeconds: number
 ): Promise<AccountStatus[]> {
-  return Promise.all(
+  const startedAt = performance.now()
+  logInfo('accountCollector', 'Iniciando coleta ao vivo em paralelo de todas as contas.', {
+    totalAccounts: accounts.length,
+    timeoutSeconds,
+    min5hPercent,
+    minWeeklyPercent
+  })
+  const results = await Promise.all(
     accounts.map((acc) =>
       fetchLiveAccountUsage(
         acc,
@@ -293,4 +390,12 @@ export async function fetchAllLiveAccountUsages(
       )
     )
   )
+  const summary = summarizeAccountStates(results)
+  const hasFailures = summary.AUTH_ERROR > 0 || summary.UNKNOWN > 0
+  const log = hasFailures ? logWarn : logInfo
+  log('accountCollector', 'Coleta ao vivo em paralelo finalizada.', {
+    durationMs: Math.round(performance.now() - startedAt),
+    ...summary
+  })
+  return results
 }

@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import fs from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { flushLogger, setLogDirResolver } from '../src/main/logger'
 import { RelayScheduler } from '../src/main/engine/scheduler'
 import type * as CliBridgeModule from '../src/main/maestri/cliBridge'
 import type { PersistedTerminalNode, PersistedWorkspace } from '../src/main/maestri/workspaceReader'
@@ -306,4 +310,58 @@ it('deduplica e limita os avisos do escaneamento de terminais', async () => {
   const parts = warning.split(/(?<=: offline) /).filter(Boolean)
   expect(new Set(parts).size).toBe(parts.length)
   expect(parts.length).toBeLessThanOrEqual(5)
+})
+
+it('registra resumo no logger e apenas falhas individuais em relay-events quando collectLiveQuotas encontra falhas', async () => {
+  const logDir = await fs.mkdtemp(path.join(tmpdir(), 'relay-scheduler-log-'))
+  setLogDirResolver(() => logDir)
+  try {
+    mocks.saveEvents.mockClear()
+    mocks.fetchAllLiveAccountUsages.mockResolvedValue([
+      account({ id: 'ok', name: 'Ok', state: 'READY', error: null }),
+      account({ id: 'auth', name: 'AuthFail', state: 'AUTH_ERROR', error: 'Eligibility check failed' }),
+      account({ id: 'unk', name: 'TimeoutFail', state: 'UNKNOWN', error: 'ETIMEDOUT' })
+    ])
+
+    await scheduler.refreshQuotasLive()
+    await flushLogger()
+
+    const latestEvents = scheduler.getSnapshot().events
+    expect(latestEvents.some((ev) => ev.message.includes('Sync ao vivo concluído'))).toBe(false)
+    expect(latestEvents).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'error',
+          message: expect.stringContaining(
+            'Falha na coleta ao vivo de "AuthFail" (AUTH_ERROR): Eligibility check failed'
+          )
+        }),
+        expect.objectContaining({
+          level: 'warn',
+          message: expect.stringContaining('Falha na coleta ao vivo de "TimeoutFail" (UNKNOWN): ETIMEDOUT')
+        })
+      ])
+    )
+    expect(mocks.saveEvents).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ level: 'error', message: expect.stringContaining('AuthFail') }),
+        expect.objectContaining({ level: 'warn', message: expect.stringContaining('TimeoutFail') })
+      ])
+    )
+
+    const logContent = await fs.readFile(path.join(logDir, 'relay.log'), 'utf8')
+    expect(logContent).toContain('[INFO] [scheduler] Iniciando sincronização ao vivo de cotas.')
+    expect(logContent).toContain('[WARN] [scheduler] Sync ao vivo concluído')
+    expect(logContent).toContain('AUTH_ERROR=1, UNKNOWN=1')
+    expect(logContent).toContain(
+      '[ERROR] [scheduler:event] Falha na coleta ao vivo de "AuthFail" (AUTH_ERROR): Eligibility check failed'
+    )
+    expect(logContent).toContain(
+      '[WARN] [scheduler:event] Falha na coleta ao vivo de "TimeoutFail" (UNKNOWN): ETIMEDOUT'
+    )
+  } finally {
+    await flushLogger()
+    setLogDirResolver(null)
+    await fs.rm(logDir, { recursive: true, force: true })
+  }
 })

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { flushLogger, setLogDirResolver } from '../src/main/logger'
 import { loadConfig, loadEvents, saveConfig, saveEvents } from '../src/main/store'
 
 const electron = vi.hoisted(() => ({ app: { getPath: vi.fn() } }))
@@ -12,7 +13,11 @@ beforeEach(async () => {
   dir = await mkdtemp(join(tmpdir(), 'relay-test-'))
   electron.app.getPath.mockReturnValue(dir)
 })
-afterEach(() => rm(dir, { recursive: true, force: true }))
+afterEach(async () => {
+  await flushLogger()
+  setLogDirResolver(null)
+  await rm(dir, { recursive: true, force: true })
+})
 
 it('migra configuração antiga e persiste os novos controles', async () => {
   await writeFile(join(dir, 'relay-config.json'), JSON.stringify({ autoFailover: false }))

@@ -24,10 +24,11 @@ import {
   type PersistedTerminalNode
 } from '../maestri/workspaceReader'
 import { fetchAllLiveAccountUsages, readCachedUsageStatus } from '../quota/accountCollector'
-import { pickBestAccount } from '../quota/scorer'
+import { pickBestAccount, summarizeAccountStates } from '../quota/scorer'
 import { executeTerminalFailover } from './failoverEngine'
 import { detectTerminalHealth, extractRecentLines, readTerminalModel } from './terminalWatcher'
 import { loadConfig, loadEvents, saveConfig, saveEvents } from '../store'
+import { logDebug, logError, logInfo, logWarn, sanitizeText } from '../logger'
 import { relayConfigPatchSchema } from '../validation'
 
 function errorMessage(error: unknown): string {
@@ -122,6 +123,21 @@ export class RelayScheduler {
       level,
       message,
       ...extra
+    }
+    const logContext: Record<string, unknown> = {
+      eventId: ev.id,
+      eventLevel: level
+    }
+    if (extra?.workspaceName) logContext['workspaceName'] = extra.workspaceName
+    if (extra?.terminalName) logContext['terminalName'] = extra.terminalName
+    if (extra?.fromAccount) logContext['fromAccount'] = extra.fromAccount
+    if (extra?.toAccount) logContext['toAccount'] = extra.toAccount
+    if (level === 'error') {
+      logError('scheduler:event', message, logContext)
+    } else if (level === 'warn') {
+      logWarn('scheduler:event', message, logContext)
+    } else {
+      logInfo('scheduler:event', message, logContext)
     }
     await this.updateEvents((events) => [ev, ...events].slice(0, 150))
   }
@@ -226,6 +242,7 @@ export class RelayScheduler {
   }
 
   async refreshCachedQuotas(): Promise<void> {
+    const startedAt = performance.now()
     this.persistedAccounts = await readAntigravityAccounts()
     this.currentMaestroPresetAccountId = await readMaestroPresetAccountId()
     this.accounts = await readCachedUsageStatus(
@@ -235,6 +252,16 @@ export class RelayScheduler {
       this.config.minWeeklyPercent
     )
     this.lastSyncAt = new Date().toISOString()
+    const summary = summarizeAccountStates(this.accounts)
+    const problematic = this.accounts
+      .filter((acc) => acc.state === 'AUTH_ERROR' || Boolean(acc.error))
+      .map((acc) => ({ id: acc.id, name: acc.name, state: acc.state, error: acc.error }))
+    const log = problematic.length > 0 ? logWarn : logDebug
+    log('scheduler', 'Cotas em cache atualizadas.', {
+      durationMs: Math.round(performance.now() - startedAt),
+      ...summary,
+      ...(problematic.length > 0 ? { problematicAccounts: problematic } : {})
+    })
     this.emit()
   }
 
@@ -245,15 +272,24 @@ export class RelayScheduler {
         this.emit()
       })
       this.emit()
+    } else {
+      logDebug('scheduler', 'Refresh ao vivo já em andamento; aguardando coleta atual.')
     }
     return this.quotaRefresh
   }
 
   private async collectLiveQuotas(): Promise<void> {
+    const startedAt = performance.now()
     // Sempre relê o inventário persistido (mesma semântica de refreshCachedQuotas):
     // contas criadas/removidas no Maestri entram no refresh ao vivo.
     this.persistedAccounts = await readAntigravityAccounts()
     this.currentMaestroPresetAccountId = await readMaestroPresetAccountId()
+    logInfo('scheduler', 'Iniciando sincronização ao vivo de cotas.', {
+      totalAccounts: this.persistedAccounts.length,
+      timeoutSeconds: this.config.quotaTimeoutSeconds,
+      min5hPercent: this.config.min5hPercent,
+      minWeeklyPercent: this.config.minWeeklyPercent
+    })
     this.accounts = await fetchAllLiveAccountUsages(
       this.persistedAccounts,
       this.getActiveCountByAccountId(),
@@ -261,7 +297,28 @@ export class RelayScheduler {
       this.config.minWeeklyPercent,
       this.config.quotaTimeoutSeconds
     )
+    const durationMs = Math.round(performance.now() - startedAt)
     this.lastSyncAt = new Date().toISOString()
+
+    const summary = summarizeAccountStates(this.accounts)
+    const failedAccounts = this.accounts.filter(
+      (acc) => acc.state === 'AUTH_ERROR' || acc.state === 'UNKNOWN' || Boolean(acc.error)
+    )
+    const summaryMsg =
+      `Sync ao vivo concluído (${durationMs}ms): ${summary.total} conta(s) — ` +
+      `READY=${summary.READY}, COOLDOWN_5H=${summary.COOLDOWN_5H}, ` +
+      `EXHAUSTED_WEEKLY=${summary.EXHAUSTED_WEEKLY}, AUTH_ERROR=${summary.AUTH_ERROR}, UNKNOWN=${summary.UNKNOWN}`
+    if (failedAccounts.length > 0) {
+      logWarn('scheduler', summaryMsg)
+    } else {
+      logInfo('scheduler', summaryMsg)
+    }
+
+    for (const acc of failedAccounts) {
+      const level: RelayEvent['level'] = acc.state === 'AUTH_ERROR' ? 'error' : 'warn'
+      const detail = sanitizeText(acc.error ?? 'sem detalhe retornado', 300)
+      await this.pushEvent(level, `Falha na coleta ao vivo de "${acc.name}" (${acc.state}): ${detail}`)
+    }
   }
 
   async pollTerminals(evaluateFailover = true): Promise<void> {
@@ -446,6 +503,24 @@ export class RelayScheduler {
     this.terminals = nextTerminals
     const uniqueWarnings = [...new Set(warnings)].slice(0, 5)
     this.terminalScanWarning = uniqueWarnings.length > 0 ? uniqueWarnings.join(' ') : null
+    if (uniqueWarnings.length > 0) {
+      logWarn('scheduler', 'Escaneamento de terminais concluído com avisos.', {
+        onlyActiveWorkspace,
+        pipeConnected: pipePath !== null,
+        visibleWorkspaces: visibleWorkspaces.length,
+        totalTerminals: nextTerminals.length,
+        swappableTerminals: nextTerminals.filter((t) => t.canSwapAccount).length,
+        warnings: uniqueWarnings
+      })
+    } else {
+      logDebug('scheduler', 'Escaneamento de terminais concluído.', {
+        onlyActiveWorkspace,
+        pipeConnected: pipePath !== null,
+        visibleWorkspaces: visibleWorkspaces.length,
+        totalTerminals: nextTerminals.length,
+        swappableTerminals: nextTerminals.filter((t) => t.canSwapAccount).length
+      })
+    }
     this.emit()
   }
   private async evaluateAutoFailover(): Promise<void> {
@@ -471,8 +546,28 @@ export class RelayScheduler {
 
       if (!quotaCritical && !terminalBlocked) continue
       // Wait for idle/blocked state before interrupting an active turn unless already rate-limited
-      if (!terminalBlocked && terminal.health === 'ACTIVE') continue
+      if (!terminalBlocked && terminal.health === 'ACTIVE') {
+        logDebug('scheduler', 'Auto-failover adiado: terminal ativo com cota crítica.', {
+          terminalId: terminal.id,
+          terminalName: terminal.name,
+          workspaceName: terminal.workspaceName,
+          accountName: terminal.accountName,
+          accountState: currentAcc?.state ?? null,
+          terminalHealth: terminal.health
+        })
+        continue
+      }
 
+      logInfo('scheduler', 'Auto-failover disparado.', {
+        terminalId: terminal.id,
+        terminalName: terminal.name,
+        workspaceName: terminal.workspaceName,
+        accountName: terminal.accountName,
+        accountState: currentAcc?.state ?? null,
+        terminalHealth: terminal.health,
+        quotaCritical: Boolean(quotaCritical),
+        terminalBlocked
+      })
       await this.swapTerminalToBest(terminal.id)
     }
   }
@@ -496,29 +591,78 @@ export class RelayScheduler {
       if (current.activeTerminalCount <= 1) continue
 
       const candidate = pickBestAccount(this.accounts, excluded, terminal.accountId, this.config.fallbackRoutingPolicy)
-      if (!candidate) continue
-      if (candidate.activeTerminalCount >= current.activeTerminalCount) continue
-      if (candidate.score < current.score + 15) continue
+      if (!candidate) {
+        logDebug('scheduler', 'Auto-rebalance ignorado: nenhuma conta candidata disponível.', {
+          terminalName: terminal.name,
+          currentAccount: current.name,
+          currentActiveCount: current.activeTerminalCount
+        })
+        continue
+      }
+      if (candidate.activeTerminalCount >= current.activeTerminalCount) {
+        logDebug('scheduler', 'Auto-rebalance ignorado: candidata não reduz carga.', {
+          terminalName: terminal.name,
+          currentAccount: current.name,
+          currentActiveCount: current.activeTerminalCount,
+          candidateAccount: candidate.name,
+          candidateActiveCount: candidate.activeTerminalCount
+        })
+        continue
+      }
+      if (candidate.score < current.score + 15) {
+        logDebug('scheduler', 'Auto-rebalance ignorado: ganho de score insuficiente.', {
+          terminalName: terminal.name,
+          currentAccount: current.name,
+          currentScore: current.score,
+          candidateAccount: candidate.name,
+          candidateScore: candidate.score
+        })
+        continue
+      }
 
+      logInfo('scheduler', 'Auto-rebalance disparado.', {
+        terminalId: terminal.id,
+        terminalName: terminal.name,
+        workspaceName: terminal.workspaceName,
+        currentAccount: current.name,
+        currentScore: current.score,
+        currentActiveCount: current.activeTerminalCount,
+        candidateAccount: candidate.name,
+        candidateScore: candidate.score,
+        candidateActiveCount: candidate.activeTerminalCount
+      })
       await this.swapTerminalToBest(terminal.id)
     }
   }
 
   async swapTerminalToBest(terminalId: string, explicitAccountId?: string): Promise<{ ok: boolean; message: string }> {
     if (!this.pipePath) {
+      logWarn('scheduler', 'Swap recusado: Maestri pipe não encontrado.', { terminalId, explicitAccountId })
       return { ok: false, message: 'Maestri pipe não encontrado.' }
     }
 
     const terminal = this.terminals.find((t) => t.id === terminalId)
     if (!terminal) {
+      logWarn('scheduler', 'Swap recusado: terminal não encontrado.', { terminalId, explicitAccountId })
       return { ok: false, message: 'Terminal não encontrado.' }
     }
 
     if (!terminal.canSwapAccount) {
+      logWarn('scheduler', 'Swap recusado: terminal não permite troca de conta.', {
+        terminalId,
+        terminalName: terminal.name,
+        workspaceName: terminal.workspaceName,
+        agentType: terminal.agentType,
+        isManager: terminal.isManager
+      })
       return { ok: false, message: 'A troca exige um agente Antigravity conectado ao Maestro.' }
     }
 
     if (this.swapLocks.has(terminalId)) {
+      logDebug('scheduler', 'Swap ignorado: troca já em andamento.', {
+        terminalId,
+        terminalName: terminal.name
+      })
       return { ok: false, message: 'Troca já está em andamento para este terminal.' }
     }
 
@@ -557,6 +701,16 @@ export class RelayScheduler {
         : pickBestAccount(this.accounts, effectiveExcluded, terminal.accountId, this.config.fallbackRoutingPolicy)
 
       if (!target) {
+        logWarn('scheduler', 'Nenhuma conta saudável disponível para troca.', {
+          terminalId,
+          terminalName: terminal.name,
+          workspaceName: terminal.workspaceName,
+          fromAccount: terminal.accountName,
+          explicitAccountId: explicitAccountId ?? null,
+          routingPolicy: this.config.fallbackRoutingPolicy,
+          excludedCount: effectiveExcluded.length,
+          summary: summarizeAccountStates(this.accounts)
+        })
         const msg = `Nenhuma conta saudável disponível para substituir "${terminal.accountName}".`
         await this.pushEvent('warn', msg, {
           workspaceName: terminal.workspaceName,
@@ -565,6 +719,18 @@ export class RelayScheduler {
         this.notify('Relay — Sem conta disponível', msg)
         return { ok: false, message: msg }
       }
+
+      logInfo('scheduler', 'Executando troca de conta do terminal.', {
+        terminalId,
+        terminalName: terminal.name,
+        workspaceName: terminal.workspaceName,
+        fromAccount: terminal.accountName,
+        toAccount: target.name,
+        toAccountId: target.id,
+        toAccountScore: target.score,
+        explicit: Boolean(explicitAccountId),
+        routingPolicy: this.config.fallbackRoutingPolicy
+      })
 
       const startedAt = performance.now()
       const result = await executeTerminalFailover({

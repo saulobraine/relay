@@ -1,5 +1,13 @@
-import { beforeEach, expect, it, vi } from 'vitest'
-import { fetchAvailableAccountModels, fetchLiveAccountUsage } from '../src/main/quota/accountCollector'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import fs from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { flushLogger, setLogDirResolver } from '../src/main/logger'
+import {
+  fetchAllLiveAccountUsages,
+  fetchAvailableAccountModels,
+  fetchLiveAccountUsage
+} from '../src/main/quota/accountCollector'
 import {
   listConnectedAgents,
   listLoadedFloors,
@@ -13,7 +21,16 @@ vi.mock('node:child_process', () => ({ execFile }))
 const acc = { id: 'a', name: 'Alpha', kind: 'antigravity', cli: 'agy' }
 const ctx = { workspaceId: 'w', terminalId: 't', pipePath: 'mock-pipe' }
 
+let logDir: string | null = null
 beforeEach(() => execFile.mockReset())
+afterEach(async () => {
+  await flushLogger()
+  setLogDirResolver(null)
+  if (logDir) {
+    await fs.rm(logDir, { recursive: true, force: true })
+    logDir = null
+  }
+})
 
 function output(stdout: string) {
   execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(null, { stdout }))
@@ -151,4 +168,76 @@ it('respeita os overrides RELAY_MAESTRI_CLI e RELAY_AGY_CLI', async () => {
 it('ignora agentes sem nome no output da CLI', async () => {
   output('Connected agents:\n- role: "Dev"\n- name: ""\n- name: "Worker", role: "Dev"')
   expect(await listConnectedAgents(ctx)).toEqual([{ name: 'Worker', role: 'Dev', account: null }])
+})
+
+it('registra detalhes sanitizados no logger quando fetchLiveAccountUsage falha', async () => {
+  logDir = await fs.mkdtemp(path.join(tmpdir(), 'relay-collector-log-'))
+  setLogDirResolver(() => logDir)
+
+  const err = Object.assign(new Error('Command timed out'), {
+    code: 'ETIMEDOUT',
+    killed: true,
+    stdout: 'stdout parcial',
+    stderr: 'Authorization: Bearer segredo-cli-123'
+  })
+  execFile.mockImplementationOnce((_file, _args, _options, callback) => callback(err))
+
+  const result = await fetchLiveAccountUsage(acc, 1, 12, 5, 15)
+  await flushLogger()
+
+  expect(result).toMatchObject({ state: 'UNKNOWN', score: -1, plan: 'UNKNOWN' })
+
+  const logContent = await fs.readFile(path.join(logDir, 'relay.log'), 'utf8')
+  expect(logContent).toContain('[ERROR] [accountCollector] Falha na coleta ao vivo da conta.')
+  expect(logContent).toContain('"accountId":"a"')
+  expect(logContent).toContain('"isTimeout":true')
+  expect(logContent).toContain('"code":"ETIMEDOUT"')
+  expect(logContent).toContain('"stdout":"stdout parcial"')
+  expect(logContent).toContain('Bearer [REDACTED]')
+  expect(logContent).not.toContain('segredo-cli-123')
+})
+
+it('executa fetchAllLiveAccountUsages em paralelo sem limitar Promise.all e registra resumo warn em falha', async () => {
+  logDir = await fs.mkdtemp(path.join(tmpdir(), 'relay-collector-parallel-'))
+  setLogDirResolver(() => logDir)
+
+  const accounts = Array.from({ length: 6 }, (_, i) => ({
+    id: `acc-${i}`,
+    name: `Conta ${i}`,
+    kind: 'antigravity',
+    cli: 'agy'
+  }))
+
+  let inFlight = 0
+  let maxInFlight = 0
+  const pending: Array<() => void> = []
+
+  execFile.mockImplementation((_file, _args, options, callback) => {
+    inFlight += 1
+    maxInFlight = Math.max(maxInFlight, inFlight)
+    const userProfile = String(options?.env?.USERPROFILE ?? '')
+    pending.push(() => {
+      inFlight -= 1
+      if (userProfile.endsWith('acc-0')) {
+        callback(new Error('Eligibility check failed'))
+      } else {
+        callback(null, { stdout: JSON.stringify({ command: { data: { groups: [] } } }) })
+      }
+    })
+  })
+
+  const promise = fetchAllLiveAccountUsages(accounts, new Map(), 12, 5, 20)
+  await vi.waitFor(() => expect(pending).toHaveLength(accounts.length))
+  // Todas as 6 coletas iniciaram simultaneamente, sem semáforo/limite de concorrência.
+  expect(maxInFlight).toBe(accounts.length)
+
+  for (const finish of pending) finish()
+  const results = await promise
+  await flushLogger()
+
+  expect(results.filter((item) => item.state === 'AUTH_ERROR')).toHaveLength(1)
+  const logContent = await fs.readFile(path.join(logDir, 'relay.log'), 'utf8')
+  expect(logContent).toContain('[WARN] [accountCollector] Coleta ao vivo em paralelo finalizada.')
+  expect(logContent).toContain('"total":6')
+  expect(logContent).toContain('"AUTH_ERROR":1')
 })
